@@ -1,0 +1,10 @@
+requests
+beautifulsoup4
+PyYAML
+openpyxl
+
+# SAML single sign-on (optional). py-duo is installed from GitHub; without it
+# the portal simply leaves SSO disabled and keeps local password login working.
+# python3-saml links against xmlsec1 — see the Dockerfile for the system
+# packages required at build and run time.
+py-duo[fastapi] @ git+https://github.com/liozzazhang/py-duo.git

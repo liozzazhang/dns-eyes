@@ -1,0 +1,390 @@
+{% extends "base.html" %}
+{% block title %}API Docs{% endblock %}
+{% block topbar_title %}API Docs{% endblock %}
+{% block topbar_actions %}
+<a class="btn btn-sm" href="/openapi.json" target="_blank" rel="noopener">OpenAPI JSON</a>
+{% endblock %}
+
+{% block content %}
+<style>
+  .api-grid { display: grid; grid-template-columns: minmax(280px, 36%) 1fr; gap: 16px; align-items: start; }
+  .api-list, .api-panel { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .api-list-head { padding: 14px; border-bottom: 1px solid var(--border); display: grid; gap: 10px; }
+  .api-list-body { max-height: calc(100vh - 220px); overflow: auto; }
+  .api-row { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); padding: 12px 14px; cursor: pointer; display: grid; gap: 5px; }
+  .api-row:hover, .api-row.active { background: var(--bg-hover); }
+  .api-row-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--text-muted); word-break: break-all; }
+  .api-panel-head { padding: 16px 18px; border-bottom: 1px solid var(--border); display: grid; gap: 8px; }
+  .api-panel-body { padding: 18px; display: grid; gap: 16px; }
+  .api-title-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .api-method { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; font-weight: 700; padding: 3px 7px; border-radius: 4px; background: var(--accent-bg); color: var(--accent); }
+  .api-method.post, .api-method.put, .api-method.patch { background: var(--warn-bg); color: var(--warn); }
+  .api-method.delete { background: var(--fail-bg); color: var(--fail); }
+  .api-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); word-break: break-all; }
+  .api-fields { display: grid; gap: 12px; }
+  .api-field { display: grid; grid-template-columns: minmax(170px, 240px) 1fr; gap: 12px; align-items: start; }
+  .api-field-name { display: grid; gap: 4px; }
+  .api-field code { color: var(--text); font-size: .82rem; }
+  .api-param-meta { color: var(--text-dim); font-size: .74rem; }
+  .api-param-help { color: var(--text-muted); font-size: .8rem; margin-top: 5px; }
+  .api-required { color: var(--fail); font-size: .72rem; font-weight: 700; margin-left: 6px; }
+  .api-subheading { color: var(--text); font-weight: 700; font-size: .9rem; }
+  .api-body-fields { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); display: grid; gap: 10px; }
+  .api-control {
+    width: 100%;
+    min-height: 34px;
+    background: var(--bg-deep);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 7px 10px;
+    font: inherit;
+    font-size: .88rem;
+  }
+  .api-control:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(88, 166, 255, .14); }
+  select.api-control { color-scheme: dark; }
+  .api-body-editor, .api-response {
+    width: 100%;
+    min-height: 180px;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .82rem;
+    resize: vertical;
+  }
+  .api-response { white-space: pre-wrap; overflow: auto; max-height: 420px; }
+  @media (max-width: 980px) { .api-grid { grid-template-columns: 1fr; } .api-list-body { max-height: 360px; } }
+</style>
+
+<div x-data="apiDocsPage()" class="api-grid">
+  <section class="api-list">
+    <div class="api-list-head">
+      <input class="api-control" type="text" x-model="query" placeholder="Search endpoint...">
+      <select class="api-control" x-model="methodFilter">
+        <option value="">All Methods</option>
+        <option value="get">GET</option>
+        <option value="post">POST</option>
+        <option value="put">PUT</option>
+        <option value="patch">PATCH</option>
+        <option value="delete">DELETE</option>
+      </select>
+    </div>
+    <div class="api-list-body">
+      <template x-for="ep in filteredEndpoints()" :key="ep.key">
+        <button class="api-row" :class="{active: selected && selected.key === ep.key}" @click="select(ep)">
+          <span>
+            <span class="api-method" :class="ep.method" x-text="ep.method.toUpperCase()"></span>
+            <span x-text="ep.summary || ep.operationId || ep.path"></span>
+          </span>
+          <span class="api-row-path" x-text="ep.path"></span>
+        </button>
+      </template>
+    </div>
+  </section>
+
+  <section class="api-panel">
+    <template x-if="!selected">
+      <div class="api-panel-body" style="color:var(--text-muted);">Loading API schema...</div>
+    </template>
+    <template x-if="selected">
+      <div>
+        <div class="api-panel-head">
+          <div class="api-title-line">
+            <span class="api-method" :class="selected.method" x-text="selected.method.toUpperCase()"></span>
+            <span class="api-path" x-text="selected.path"></span>
+          </div>
+          <div style="color:var(--text-muted);" x-text="selected.summary || selected.operationId || ''"></div>
+        </div>
+        <div class="api-panel-body">
+          <div x-show="selected.description" style="color:var(--text-muted);" x-text="selected.description"></div>
+
+          <div class="api-fields" x-show="selected.parameters.length">
+            <template x-for="p in selected.parameters" :key="p.name + ':' + p.in">
+              <label class="api-field">
+                <span class="api-field-name">
+                  <span>
+                    <code x-text="p.name"></code>
+                    <span class="api-required" x-show="p.required">required</span>
+                  </span>
+                  <span class="api-param-meta" x-text="paramMeta(p)"></span>
+                </span>
+                <span>
+                  <input class="api-control" type="text" x-model="paramValues[p.name]"
+                         :placeholder="paramPlaceholder(p)"
+                         :list="p.name === 'credential_id' ? 'credential-id-options' : null">
+                  <span class="api-param-help" x-show="paramHelp(p)" x-text="paramHelp(p)"></span>
+                </span>
+              </label>
+            </template>
+          </div>
+          <datalist id="credential-id-options">
+            <template x-for="c in credentialOptions" :key="c.credential_id">
+              <option :value="c.credential_id" :label="credentialLabel(c)"></option>
+            </template>
+          </datalist>
+
+          <div x-show="selected.hasBody" style="display:grid;gap:8px;">
+            <label class="pc-label">Request Body</label>
+            <div class="api-body-fields" x-show="selected.bodyFields.length">
+              <div class="api-subheading">Body Fields</div>
+              <template x-for="f in selected.bodyFields" :key="f.name">
+                <div class="api-field">
+                  <span class="api-field-name">
+                    <span>
+                      <code x-text="f.name"></code>
+                      <span class="api-required" x-show="f.required">required</span>
+                    </span>
+                    <span class="api-param-meta" x-text="f.type"></span>
+                  </span>
+                  <span class="api-param-help" x-text="f.description || 'No description provided.'"></span>
+                </div>
+              </template>
+            </div>
+            <textarea class="api-body-editor" x-model="bodyText" spellcheck="false"></textarea>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button class="btn btn-sm" :disabled="running" @click="run()">
+              <span x-text="running ? 'Running...' : 'Try It Out'"></span>
+            </button>
+            <span x-show="error" style="color:var(--fail);" x-text="error"></span>
+          </div>
+
+          <div x-show="responseText" style="display:grid;gap:8px;">
+            <label class="pc-label" x-text="responseLabel"></label>
+            <pre class="api-response" x-text="responseText"></pre>
+          </div>
+        </div>
+      </div>
+    </template>
+  </section>
+</div>
+
+<script>
+function apiDocsPage() {
+  return {
+    endpoints: [],
+    selected: null,
+    query: "",
+    methodFilter: "",
+    paramValues: {},
+    bodyText: "{\n  \n}",
+    responseText: "",
+    responseLabel: "Response",
+    error: "",
+    running: false,
+    credentialOptions: [],
+    schemas: {},
+
+    async init() {
+      try {
+        const resp = await fetch("/openapi.json");
+        const spec = await resp.json();
+        this.schemas = (spec.components && spec.components.schemas) || {};
+        const methods = ["get", "post", "put", "patch", "delete"];
+        const endpoints = [];
+        Object.entries(spec.paths || {}).forEach(([path, ops]) => {
+          methods.forEach((method) => {
+            const op = ops[method];
+            if (!op) return;
+            endpoints.push({
+              key: method + " " + path,
+              method,
+              path,
+              summary: op.summary || "",
+              description: op.description || "",
+              operationId: op.operationId || "",
+              parameters: op.parameters || [],
+              requestBody: op.requestBody || null,
+              bodyFields: this.bodyFieldsFor(op.requestBody || null),
+              hasBody: Boolean(op.requestBody),
+            });
+          });
+        });
+        this.endpoints = endpoints.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+        if (this.endpoints.length) this.select(this.endpoints[0]);
+        this.loadCredentialOptions();
+      } catch (e) {
+        this.error = "Failed to load OpenAPI schema.";
+      }
+    },
+
+    async loadCredentialOptions() {
+      try {
+        const resp = await Portal.apiFetch("/api/clouds/credentials?enabled_only=true");
+        if (resp && resp.ok) this.credentialOptions = await resp.json();
+      } catch (_) {
+        this.credentialOptions = [];
+      }
+    },
+
+    filteredEndpoints() {
+      const q = this.query.trim().toLowerCase();
+      return this.endpoints.filter((ep) => {
+        if (this.methodFilter && ep.method !== this.methodFilter) return false;
+        if (!q) return true;
+        return (ep.key + " " + ep.summary + " " + ep.operationId).toLowerCase().includes(q);
+      });
+    },
+
+    select(ep) {
+      this.selected = ep;
+      this.paramValues = {};
+      ep.parameters.forEach((p) => { this.paramValues[p.name] = ""; });
+      this.bodyText = ep.hasBody ? JSON.stringify(this.exampleForRequestBody(ep.requestBody), null, 2) : "";
+      this.responseText = "";
+      this.error = "";
+    },
+
+    resolveSchema(schema) {
+      if (!schema) return {};
+      if (schema.$ref) {
+        const name = schema.$ref.split("/").pop();
+        return this.schemas[name] || {};
+      }
+      if (schema.anyOf) {
+        const picked = schema.anyOf.find((item) => item.type && item.type !== "null") || schema.anyOf[0];
+        return this.resolveSchema(picked);
+      }
+      if (schema.allOf && schema.allOf.length) return this.resolveSchema(schema.allOf[0]);
+      return schema;
+    },
+
+    requestJsonSchema(requestBody) {
+      const content = requestBody && requestBody.content;
+      const media = content && (content["application/json"] || content["application/x-www-form-urlencoded"]);
+      return this.resolveSchema(media && media.schema);
+    },
+
+    schemaLabel(schema) {
+      const resolved = this.resolveSchema(schema);
+      if (resolved.enum) return "enum: " + resolved.enum.join(", ");
+      if (resolved.type === "array") return "array<" + this.schemaLabel(resolved.items || {}) + ">";
+      if (resolved.type) return resolved.type;
+      if (resolved.properties) return "object";
+      return "value";
+    },
+
+    bodyFieldsFor(requestBody) {
+      const schema = this.requestJsonSchema(requestBody);
+      const props = schema.properties || {};
+      const required = new Set(schema.required || []);
+      return Object.entries(props).map(([name, prop]) => {
+        const resolved = this.resolveSchema(prop);
+        return {
+          name,
+          required: required.has(name),
+          type: this.schemaLabel(prop),
+          description: resolved.description || "",
+        };
+      });
+    },
+
+    exampleForSchema(schema, name) {
+      const resolved = this.resolveSchema(schema);
+      if (resolved.example !== undefined) return resolved.example;
+      if (resolved.default !== undefined) return resolved.default;
+      if (resolved.enum && resolved.enum.length) return resolved.enum[0];
+      if (resolved.type === "array") return [this.exampleForSchema(resolved.items || {}, name)];
+      if (resolved.type === "object" || resolved.properties) {
+        const obj = {};
+        Object.entries(resolved.properties || {}).forEach(([key, prop]) => {
+          obj[key] = this.exampleForSchema(prop, key);
+        });
+        return obj;
+      }
+      if (resolved.type === "integer" || resolved.type === "number") {
+        if (name === "count") return 1;
+        return 0;
+      }
+      if (resolved.type === "boolean") return Boolean(resolved.default);
+      if (name === "expires_at") return "2026-09-24T00:00:00Z";
+      if (name === "credential_id") return "a638b0dc48e9";
+      if (name === "dc_name" || name === "dc") return "DFW14";
+      if (name === "tenant_id") return "3916cbf6-81e4-457a-9a09-25cada1c61f2";
+      return "";
+    },
+
+    exampleForRequestBody(requestBody) {
+      const schema = this.requestJsonSchema(requestBody);
+      const example = this.exampleForSchema(schema);
+      return example && Object.keys(example).length ? example : {};
+    },
+
+    schemaType(p) {
+      const schema = p.schema || {};
+      return schema.type || (schema.anyOf ? schema.anyOf.map(s => s.type).filter(Boolean).join("|") : "");
+    },
+
+    paramMeta(p) {
+      const parts = [p.in];
+      const type = this.schemaType(p);
+      if (type) parts.push(type);
+      return parts.join(" · ");
+    },
+
+    paramPlaceholder(p) {
+      if (p.name === "credential_id") return "Cloud credential ID, not Bearer token";
+      if (p.name === "dc_name" || p.name === "test_dc") return "e.g. DFW14";
+      return p.description || "";
+    },
+
+    paramHelp(p) {
+      if (p.name === "credential_id") {
+        return "Cloud Credential ID from Cloud Config / /api/clouds/credentials. It is not your login token or PAT.";
+      }
+      return p.description || "";
+    },
+
+    credentialLabel(c) {
+      const bits = [c.name, c.scope, c.credential_type].filter(Boolean);
+      return bits.join(" · ");
+    },
+
+    buildUrl() {
+      let path = this.selected.path;
+      const query = new URLSearchParams();
+      this.selected.parameters.forEach((p) => {
+        const value = (this.paramValues[p.name] || "").trim();
+        if (!value) return;
+        if (p.in === "path") path = path.replace("{" + p.name + "}", encodeURIComponent(value));
+        if (p.in === "query") query.set(p.name, value);
+      });
+      const qs = query.toString();
+      return qs ? path + "?" + qs : path;
+    },
+
+    async run() {
+      if (!this.selected || this.running) return;
+      this.running = true;
+      this.error = "";
+      this.responseText = "";
+      try {
+        const options = { method: this.selected.method.toUpperCase() };
+        if (this.selected.hasBody && !["GET", "HEAD"].includes(options.method)) {
+          const raw = this.bodyText.trim();
+          if (raw) JSON.parse(raw);
+          options.body = raw || "{}";
+        }
+        const resp = await Portal.apiFetch(this.buildUrl(), options);
+        if (!resp) {
+          this.error = "Request failed.";
+          return;
+        }
+        this.responseLabel = "Response " + resp.status + " " + resp.statusText;
+        const text = await resp.text();
+        try { this.responseText = JSON.stringify(JSON.parse(text), null, 2); }
+        catch (_) { this.responseText = text; }
+      } catch (e) {
+        this.error = e.message || "Invalid request.";
+      } finally {
+        this.running = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

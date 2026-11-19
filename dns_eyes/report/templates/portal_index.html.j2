@@ -1,0 +1,67 @@
+{% extends "base.html.j2" %}
+
+{% block title %}dns-eyes — Readiness Portal{% endblock %}
+
+{% block content %}
+<h1>DNS Readiness Portal</h1>
+
+{% if not runs %}
+<p class="meta">No runs stored yet. Run <code>dns-eyes verify</code> to generate data.</p>
+{% else %}
+
+{# ── Global summary ────────────────────────────────────────────── #}
+{% set ns = namespace(ok=0, fail=0) %}
+{% for r in runs %}
+  {% if r.status == "success" %}{% set ns.ok = ns.ok + 1 %}
+  {% else %}{% set ns.fail = ns.fail + 1 %}{% endif %}
+{% endfor %}
+
+<div class="summary-grid">
+  <div class="stat-card"><div class="value">{{ runs | length }}</div><div class="label">Total Runs</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--green)">{{ ns.ok }}</div><div class="label">Passed</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--red)">{{ ns.fail }}</div><div class="label">Failed</div></div>
+  <div class="stat-card"><div class="value">{{ dc_names | length }}</div><div class="label">DCs</div></div>
+</div>
+
+{# ── Per-DC latest status ─────────────────────────────────────── #}
+{% if dc_latest %}
+<div class="card">
+  <div class="card-header"><h2>Latest Status per DC</h2></div>
+  <table>
+    <thead><tr><th>DC</th><th>Status</th><th>Run ID</th><th>Time (UTC)</th><th>Roles</th></tr></thead>
+    <tbody>
+    {% for dc_name, r in dc_latest.items() | sort %}
+    {% set dc_rec = r.dcs.get(dc_name) %}
+    <tr>
+      <td><strong>{{ dc_name }}</strong></td>
+      <td><span class="badge badge-{{ dc_rec.status if dc_rec else r.status }}">{{ dc_rec.status if dc_rec else r.status }}</span></td>
+      <td><a href="runs/{{ r.run_id }}.html">{{ r.run_id }}</a></td>
+      <td>{{ r.started_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ dc_rec.roles | length if dc_rec else '?' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{# ── Recent runs table ─────────────────────────────────────────── #}
+<div class="card">
+  <div class="card-header"><h2>Recent Runs</h2></div>
+  <table>
+    <thead><tr><th>Run ID</th><th>Status</th><th>DC</th><th>Time (UTC)</th><th>DCs</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+    <tr>
+      <td><a href="runs/{{ r.run_id }}.html">{{ r.run_id }}</a></td>
+      <td><span class="badge badge-{{ r.status }}">{{ r.status }}</span></td>
+      <td>{{ r.dc_filter or "(all)" }}</td>
+      <td>{{ r.started_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ r.dcs | length }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

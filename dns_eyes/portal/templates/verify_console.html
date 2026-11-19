@@ -1,0 +1,531 @@
+{% extends "base.html" %}
+{% block title %}Job Console{% endblock %}
+{% block topbar_title %}Job Console{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm" @click="$dispatch('vc-refresh')">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Refresh
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .vc-overview { display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+  .vc-stat { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 20px; min-width: 100px; text-align: center; }
+  .vc-stat-value { font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+  .vc-stat-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+  .vc-table-wrap { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .vc-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  .vc-table th { text-align: left; padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); }
+  .vc-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .vc-table tr:last-child td { border-bottom: none; }
+  .vc-table tr:hover { background: var(--bg-hover); }
+  .vc-table tr.vc-dc-off td { opacity: 0.45; }
+  .vc-table tr.vc-dc-off:hover td { opacity: 0.65; }
+  .vc-table tr.vc-dc-off td:last-child { opacity: 1; }
+
+  .vc-btn-wrap { position: relative; display: inline-block; }
+  .vc-btn-wrap .vc-tooltip {
+    display: none; position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    white-space: nowrap; padding: 5px 10px; font-size: 0.72rem; font-weight: 500;
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px;
+    color: var(--text-muted); box-shadow: 0 2px 8px rgba(0,0,0,0.25); z-index: 10; pointer-events: none;
+  }
+  .vc-btn-wrap:hover .vc-tooltip { display: block; }
+
+  .vc-dc-name { font-weight: 700; font-size: 0.9rem; letter-spacing: 0.5px; }
+  .vc-interval { font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; color: var(--text-muted); }
+
+  .vc-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 600; }
+  .vc-status .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .vc-status.idle .dot { background: var(--text-muted); }
+  .vc-status.running .dot { width: 14px; height: 14px; border: 2px solid var(--accent); border-top-color: transparent; animation: vc-spin 0.8s linear infinite; background: none; }
+  .vc-status.running { color: var(--accent); }
+  .vc-status.queued .dot { background: var(--warn); animation: vc-pulse 1s infinite; }
+  .vc-status.queued { color: var(--warn); }
+  .vc-status.error .dot { background: var(--fail); }
+  .vc-status.error { color: var(--fail); }
+
+  @keyframes vc-pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+  @keyframes vc-spin { to { transform: rotate(360deg); } }
+
+  .vc-run-ok { color: var(--ok); font-weight: 600; font-size: 0.82rem; }
+  .vc-run-fail { color: var(--fail); font-weight: 600; font-size: 0.82rem; }
+  .vc-run-err { color: var(--warn); font-weight: 600; font-size: 0.82rem; }
+  .vc-run-none { color: var(--text-dim); font-size: 0.82rem; }
+  .vc-time { font-size: 0.78rem; color: var(--text-muted); }
+
+  .vc-actions { display: flex; gap: 6px; }
+  .vc-btn { padding: 4px 10px; font-size: 0.75rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text); cursor: pointer; font-weight: 600; transition: all 0.15s; }
+  .vc-btn:hover { background: var(--bg-hover); border-color: var(--accent); }
+  .vc-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .vc-btn.primary:hover { filter: brightness(1.15); }
+  .vc-btn.danger { color: var(--fail); }
+  .vc-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .vc-toggle { position: relative; width: 36px; height: 20px; cursor: pointer; display:inline-block; }
+  .vc-toggle input { display: none; }
+  .vc-toggle .slider { position: absolute; inset: 0; background: #555; border-radius: 10px; transition: 0.2s; box-shadow: inset 0 1px 3px rgba(0,0,0,0.3); }
+  .vc-toggle .slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #aaa; border-radius: 50%; transition: 0.2s; }
+  .vc-toggle input:checked + .slider { background: #238636; box-shadow: 0 0 6px rgba(35,134,54,0.4); }
+  .vc-toggle input:checked + .slider::before { transform: translateX(16px); background: #fff; }
+
+  .vc-empty { text-align: center; padding: 40px; color: var(--text-muted); }
+  .vc-interval-edit { display: flex; align-items: center; gap: 6px; }
+  .vc-interval-input { width: 56px; padding: 3px 6px; font-size: 0.78rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px; color: var(--text); text-align: center; font-family: 'JetBrains Mono', monospace; }
+  .vc-interval-unit { font-size: 0.72rem; color: var(--text-muted); }
+
+  /* Modals */
+  .vc-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9000; display: flex; align-items: center; justify-content: center; }
+  .vc-modal { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); width: 720px; max-width: 92vw; max-height: 80vh; display: flex; flex-direction: column; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+  .vc-modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .vc-modal-header h3 { margin: 0; font-size: 0.95rem; }
+  .vc-modal-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem; padding: 4px; line-height: 1; }
+  .vc-modal-close:hover { color: var(--text); }
+  .vc-modal-body { flex: 1; overflow-y: auto; padding: 0; }
+  .vc-log-area { background: #0d1117; color: #c9d1d9; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 0.75rem; line-height: 1.55; padding: 14px 16px; white-space: pre-wrap; word-break: break-all; min-height: 200px; margin: 0; }
+  .vc-log-empty { color: var(--text-dim); padding: 30px; text-align: center; font-size: 0.82rem; }
+  .vc-modal-footer { padding: 10px 18px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
+  .vc-btn.cancel { background: var(--fail); color: #fff; border-color: var(--fail); }
+  .vc-btn.cancel:hover { filter: brightness(1.15); }
+
+  /* Run params modal */
+  .rp-form { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+  .rp-field label { display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }
+  .rp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 4px; font-size: 0.78rem; font-weight: 600; cursor: pointer; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-muted); transition: all 0.15s; user-select: none; }
+  .rp-chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .rp-chip:hover { border-color: var(--accent); }
+  .rp-input { width: 100%; padding: 6px 10px; font-size: 0.82rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: 'JetBrains Mono', monospace; }
+  .rp-hint { font-size: 0.72rem; color: var(--text-dim); margin-top: 3px; }
+  .rp-divider { border: none; border-top: 1px solid var(--border); margin: 0; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="verifyConsole()" @vc-refresh.window="load()">
+
+  <!-- Overview stats -->
+  <div class="vc-overview">
+    <div class="vc-stat"><div class="vc-stat-value" x-text="overview.total">0</div><div class="vc-stat-label">Total</div></div>
+    <div class="vc-stat"><div class="vc-stat-value" style="color:var(--ok)" x-text="overview.enabled">0</div><div class="vc-stat-label">Enabled</div></div>
+    <div class="vc-stat"><div class="vc-stat-value" style="color:var(--accent)" x-text="overview.running">0</div><div class="vc-stat-label">Running</div></div>
+    <div class="vc-stat"><div class="vc-stat-value" style="color:var(--fail)" x-text="overview.error">0</div><div class="vc-stat-label">Errors</div></div>
+    <div class="vc-stat" title="Max time per DC verification run before it is killed (set in dns-eyes.yaml → scheduler.run_timeout)">
+      <div class="vc-stat-value" style="font-size:1rem" x-text="Math.round(overview.run_timeout / 60) + ' min'">—</div>
+      <div class="vc-stat-label">DC Timeout</div>
+    </div>
+    <div class="vc-stat" title="Max time per Probe test run before it is killed (set in dns-eyes.yaml → scheduler.probe_run_timeout)">
+      <div class="vc-stat-value" style="font-size:1rem" x-text="Math.round(overview.probe_run_timeout / 60) + ' min'">—</div>
+      <div class="vc-stat-label">Probe Timeout</div>
+    </div>
+  </div>
+
+  <div class="card" x-show="!canManageJobs" style="margin-bottom:16px;">
+    <div class="card-body" style="color:var(--text-muted);">
+      View-only mode: login as admin/operator to run, cancel, or edit DC jobs.
+    </div>
+  </div>
+
+  <!-- Log modal -->
+  <template x-if="logModal.open">
+    <div class="vc-modal-backdrop" @click.self="logModal.open = false">
+      <div class="vc-modal" @keydown.escape.window="logModal.open = false">
+        <div class="vc-modal-header">
+          <h3>Job Logs — <span x-text="logModal.dc.toUpperCase()"></span></h3>
+          <button class="vc-modal-close" @click="logModal.open = false; if (_logPollTimer) clearInterval(_logPollTimer)">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <template x-if="logModal.lines.length > 0">
+            <pre class="vc-log-area" x-text="logModal.lines.join('\n')"></pre>
+          </template>
+          <template x-if="logModal.lines.length === 0">
+            <div class="vc-log-empty">No log output captured yet. Logs are recorded during scheduled runs.</div>
+          </template>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-btn" @click="refreshLogs()">Refresh</button>
+          <button class="vc-btn" @click="logModal.open = false">Close</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Run params modal -->
+  <template x-if="runModal.open">
+    <div class="vc-modal-backdrop" @click.self="runModal.open = false">
+      <div class="vc-modal" style="width:520px;" @keydown.escape.window="runModal.open = false">
+        <div class="vc-modal-header">
+          <h3>Run — <span x-text="runModal.dc.toUpperCase()"></span></h3>
+          <button class="vc-modal-close" @click="runModal.open = false">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <div class="rp-form">
+
+            <div class="rp-field">
+              <label>Target Filter</label>
+              <div class="rp-chips">
+                <span class="rp-chip" :class="{ active: runModal.targets.includes('probe') }"
+                  @click="toggleChip(runModal.targets, 'probe')">Probe</span>
+                <span class="rp-chip" :class="{ active: runModal.targets.includes('infoblox') }"
+                  @click="toggleChip(runModal.targets, 'infoblox')">Infoblox</span>
+              </div>
+              <div class="rp-hint">Which check categories to run. Default: both.</div>
+            </div>
+
+            <hr class="rp-divider">
+
+            <div class="rp-field">
+              <label>Roles</label>
+              <div class="rp-chips">
+                <template x-for="r in runModal.availableRoles" :key="r">
+                  <span class="rp-chip" :class="{ active: runModal.roles.includes(r) }"
+                    @click="toggleChip(runModal.roles, r)" x-text="r.toUpperCase()"></span>
+                </template>
+              </div>
+              <div class="rp-hint">Select roles to include. Default: all roles.</div>
+            </div>
+
+            <hr class="rp-divider">
+
+            <div class="rp-field">
+              <label>Instance Filter</label>
+              <input class="rp-input" type="text" placeholder="e.g. NS101 (leave empty for all)"
+                x-model="runModal.instance">
+              <div class="rp-hint">Run only for a specific Infoblox instance name.</div>
+            </div>
+
+            <hr class="rp-divider">
+
+            <div class="rp-field">
+              <label>Probe Region</label>
+              <div class="rp-chips">
+                <template x-for="pr in runModal.availableProbes" :key="pr">
+                  <span class="rp-chip" :class="{ active: runModal.probeRegions.includes(pr) }"
+                    @click="toggleChip(runModal.probeRegions, pr)" x-text="pr"></span>
+                </template>
+              </div>
+              <div class="rp-hint">Override probe regions. Default: DC config setting.</div>
+            </div>
+
+          </div>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-btn" @click="runModal.open = false">Cancel</button>
+          <button class="vc-btn primary" @click="submitRun()">
+            &#9654; Run
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Schedule table -->
+  <div class="vc-table-wrap">
+    <table class="vc-table">
+      <thead>
+        <tr>
+          <th>DC</th>
+          <th>Schedule</th>
+          <th>Interval</th>
+          <th>Status</th>
+          <th>Last Run</th>
+          <th>Next Run</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-if="schedules.length === 0">
+          <tr><td colspan="7" class="vc-empty">No schedules configured. Enable scheduling for a DC to get started.</td></tr>
+        </template>
+        <template x-for="s in schedules" :key="s.dc_name">
+          <tr :class="{ 'vc-dc-off': !s.dc_enabled }">
+            <td><a class="vc-dc-name" :href="'/portal/dc/' + encodeURIComponent(s.dc_name)" x-text="s.dc_name.toUpperCase()" style="color:var(--text); text-decoration:none;" @mouseenter="$el.style.color='var(--accent)'" @mouseleave="$el.style.color='var(--text)'"></a></td>
+            <td>
+              <template x-if="canManageJobs">
+                <label class="vc-toggle">
+                  <input type="checkbox" :checked="s.schedule_enabled"
+                    @change="toggleEnabled(s.dc_name, $event.target.checked)">
+                  <span class="slider"></span>
+                </label>
+              </template>
+              <template x-if="!canManageJobs">
+                <span class="vc-run-none" x-text="s.schedule_enabled ? 'enabled' : 'disabled'"></span>
+              </template>
+            </td>
+            <td>
+              <template x-if="canManageJobs">
+                <div class="vc-interval-edit">
+                  <input type="number" class="vc-interval-input" :value="Math.round(s.interval_seconds / 60)"
+                    @change="updateInterval(s.dc_name, parseInt($event.target.value) * 60)" min="1">
+                  <span class="vc-interval-unit">min</span>
+                </div>
+              </template>
+              <template x-if="!canManageJobs">
+                <span class="vc-interval" x-text="Math.round((s.interval_seconds || 0) / 60) + ' min'"></span>
+              </template>
+            </td>
+            <td>
+              <span class="vc-status" :class="s.status">
+                <span class="dot"></span>
+                <span x-text="s.status === 'running' ? 'Running…' : s.status === 'queued' ? 'Queued…' : s.status"></span>
+              </span>
+            </td>
+            <td>
+              <template x-if="s.last_run_at">
+                <div>
+                  <span :class="s.last_run_status === 'success' ? 'vc-run-ok' : (s.last_run_status && s.last_run_status.startsWith('error') ? 'vc-run-err' : 'vc-run-fail')"
+                    x-text="s.last_run_status || '—'"></span>
+                  <div class="vc-time" x-text="Portal.formatRelative(s.last_run_at)"></div>
+                </div>
+              </template>
+              <template x-if="!s.last_run_at">
+                <span class="vc-run-none">never</span>
+              </template>
+            </td>
+            <td>
+              <template x-if="s.next_run_at && s.schedule_enabled">
+                <span class="vc-time" x-text="Portal.formatRelative(s.next_run_at)"></span>
+              </template>
+              <template x-if="!s.next_run_at || !s.schedule_enabled">
+                <span class="vc-run-none">—</span>
+              </template>
+            </td>
+            <td>
+              <div class="vc-actions">
+                <span class="vc-btn-wrap">
+                  <button class="vc-btn primary" x-show="canManageJobs"
+                    :disabled="!s.dc_enabled || s.status === 'running' || s.status === 'queued'"
+                    @click="triggerRun(s.dc_name)">
+                    <template x-if="s.status === 'running' || s.status === 'queued'">
+                      <span style="display:inline-flex;align-items:center;gap:4px;">
+                        <span style="width:10px;height:10px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:vc-spin 0.8s linear infinite;display:inline-block;"></span>
+                        <span x-text="s.status === 'running' ? 'Running' : 'Queued'"></span>
+                      </span>
+                    </template>
+                    <template x-if="s.status !== 'running' && s.status !== 'queued'">
+                      <span>&#9654; Run</span>
+                    </template>
+                  </button>
+                  <template x-if="!s.dc_enabled">
+                    <span class="vc-tooltip">Enable this DC on DC Sites first</span>
+                  </template>
+                </span>
+                <template x-if="canManageJobs && (s.status === 'running' || s.status === 'queued' || s.status === 'error')">
+                  <button class="vc-btn cancel" @click="cancelRun(s.dc_name)">Cancel</button>
+                </template>
+                <button class="vc-btn" @click="showLogs(s.dc_name)" title="View logs">&#128196; Logs</button>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function verifyConsole() {
+  return {
+    canManageJobs: false,
+    overview: { total: 0, enabled: 0, running: 0, idle: 0, error: 0, run_timeout: 1800, probe_run_timeout: 900 },
+    schedules: [],
+    logModal: { open: false, dc: '', lines: [] },
+    runModal: {
+      open: false, dc: '',
+      targets: ['probe', 'infoblox'],
+      roles: [],
+      availableRoles: [],
+      instance: '',
+      probeRegions: [],
+      availableProbes: [],
+    },
+    _pollTimer: null,
+    _logPollTimer: null,
+
+    async init() {
+      this.canManageJobs = Portal.canManageJobs();
+      await this.load();
+      if (this.canManageJobs) await this.ensureSchedulesExist();
+      this._startPolling();
+    },
+
+    _startPolling() {
+      if (this._pollTimer) clearInterval(this._pollTimer);
+      const hasActive = this.schedules.some(s => s.status === 'running' || s.status === 'queued');
+      this._pollTimer = setInterval(() => this.load(), hasActive ? 2000 : 8000);
+    },
+
+    async load() {
+      try {
+        const resp = await Portal.apiFetch('/api/schedules');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.overview = {
+          total: data.total || 0,
+          enabled: data.enabled || 0,
+          running: data.running || 0,
+          idle: data.idle || 0,
+          error: data.error || 0,
+          run_timeout: data.run_timeout || 1800,
+          probe_run_timeout: data.probe_run_timeout || 900,
+        };
+        this.schedules = (data.schedules || []).sort((a, b) => a.dc_name.localeCompare(b.dc_name));
+        this._startPolling();
+      } catch (e) { console.error('Failed to load schedules', e); }
+    },
+
+    async ensureSchedulesExist() {
+      try {
+        const dcResp = await Portal.apiFetch('/api/dcs?all_dcs=true');
+        if (!dcResp.ok) return;
+        const dcs = await dcResp.json();
+        const existing = new Set(this.schedules.map(s => s.dc_name));
+        for (const dc of dcs) {
+          if (dc.enabled && !existing.has(dc.dc_name)) {
+            await Portal.apiFetch('/api/schedules/' + encodeURIComponent(dc.dc_name), {
+              method: 'PATCH',
+              body: JSON.stringify({ schedule_enabled: false }),
+            });
+          }
+        }
+        await this.load();
+      } catch (e) { console.error('ensureSchedulesExist', e); }
+    },
+
+    async toggleEnabled(dcName, enabled) {
+      if (!this.canManageJobs) return;
+      await Portal.apiFetch('/api/schedules/' + encodeURIComponent(dcName), {
+        method: 'PATCH',
+        body: JSON.stringify({ schedule_enabled: enabled }),
+      });
+      await this.load();
+    },
+
+    async updateInterval(dcName, seconds) {
+      if (!this.canManageJobs) return;
+      if (!seconds || seconds < 60) seconds = 60;
+      await Portal.apiFetch('/api/schedules/' + encodeURIComponent(dcName), {
+        method: 'PATCH',
+        body: JSON.stringify({ interval_seconds: seconds }),
+      });
+      await this.load();
+    },
+
+    async openRunModal(dcName) {
+      if (!this.canManageJobs) return;
+      const m = this.runModal;
+      m.dc = dcName;
+      m.targets = ['probe', 'infoblox'];
+      m.roles = [];
+      m.instance = '';
+      m.probeRegions = [];
+      m.availableRoles = [];
+      m.availableProbes = [];
+
+      try {
+        const resp = await Portal.apiFetch('/api/dcs/' + encodeURIComponent(dcName));
+        if (resp && resp.ok) {
+          const dc = await resp.json();
+          m.availableRoles = Object.keys(dc.roles || {});
+          m.roles = [...m.availableRoles];
+          m.availableProbes = dc.probes || [];
+          m.probeRegions = [...m.availableProbes];
+        }
+      } catch (e) { console.error('Failed to load DC config', e); }
+      m.open = true;
+    },
+
+    toggleChip(arr, val) {
+      const idx = arr.indexOf(val);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(val);
+    },
+
+    async submitRun() {
+      if (!this.canManageJobs) return;
+      const m = this.runModal;
+      const body = {};
+
+      const allTargets = m.targets.length === 2 && m.targets.includes('probe') && m.targets.includes('infoblox');
+      if (!allTargets && m.targets.length > 0) {
+        body.target_filter = [...m.targets];
+      }
+
+      if (m.roles.length > 0 && m.roles.length < m.availableRoles.length) {
+        body.roles = [...m.roles];
+      }
+
+      if (m.instance.trim()) {
+        body.instance = m.instance.trim();
+      }
+
+      if (m.probeRegions.length > 0 && m.probeRegions.length < m.availableProbes.length) {
+        body.probe_region = m.probeRegions.join(',');
+      }
+
+      m.open = false;
+
+      const resp = await Portal.apiFetch('/api/schedules/' + encodeURIComponent(m.dc) + '/trigger', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (resp.ok) {
+        Portal.toast && Portal.toast('Verification triggered for ' + m.dc.toUpperCase());
+      } else {
+        const d = await resp.json().catch(() => ({}));
+        Portal.toast && Portal.toast(d.detail || 'Trigger failed', 'error');
+      }
+      await this.load();
+    },
+
+    async triggerRun(dcName) {
+      if (!this.canManageJobs) return;
+      await this.openRunModal(dcName);
+    },
+
+    async cancelRun(dcName) {
+      if (!this.canManageJobs) return;
+      const resp = await Portal.apiFetch('/api/schedules/' + encodeURIComponent(dcName) + '/cancel', {
+        method: 'POST',
+      });
+      if (resp && resp.ok) {
+        Portal.toast && Portal.toast(dcName.toUpperCase() + ' cancelled', 'success');
+      } else {
+        const d = await resp.json().catch(() => ({}));
+        Portal.toast && Portal.toast(d.detail || 'Cancel failed', 'error');
+      }
+      await this.load();
+    },
+
+    async showLogs(dcName) {
+      this.logModal.dc = dcName;
+      this.logModal.lines = [];
+      this.logModal.open = true;
+      await this.refreshLogs();
+      if (this._logPollTimer) clearInterval(this._logPollTimer);
+      const sched = this.schedules.find(s => s.dc_name === dcName);
+      if (sched && (sched.status === 'running' || sched.status === 'queued')) {
+        this._logPollTimer = setInterval(() => this.refreshLogs(), 2000);
+      }
+    },
+
+    async refreshLogs() {
+      try {
+        const resp = await Portal.apiFetch('/api/schedules/' + encodeURIComponent(this.logModal.dc) + '/logs');
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          this.logModal.lines = data.lines || [];
+        }
+      } catch (e) { console.error('Failed to fetch logs', e); }
+    },
+
+    destroy() {
+      if (this._pollTimer) clearInterval(this._pollTimer);
+      if (this._logPollTimer) clearInterval(this._logPollTimer);
+    }
+  };
+}
+</script>
+{% endblock %}

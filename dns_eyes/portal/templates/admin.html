@@ -1,0 +1,432 @@
+{% extends "base.html" %}
+{% block title %}Security{% endblock %}
+{% block topbar_title %}Security{% endblock %}
+{% block head %}
+<style>
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; display: flex; align-items: center; justify-content: center; }
+  .modal-card { background: var(--bg-surface); border-radius: 12px; width: 620px; max-width: 95vw; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+  .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 1rem; }
+  .modal-body { padding: 20px; }
+  .modal-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
+  .form-row { margin-bottom: 14px; }
+  .form-row label { display: block; font-size: 0.82rem; font-weight: 500; margin-bottom: 4px; color: var(--text-muted); }
+  .form-row input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 0.88rem; }
+  .form-row input[type="checkbox"] { width: auto; padding: 0; }
+  .form-hint { font-size: 0.75rem; color: var(--text-dim); margin-top: 4px; }
+</style>
+{% endblock %}
+{% block content %}
+<div x-data="securityPanel()" x-init="load()">
+  <!-- Users -->
+  <div class="card" x-show="canManageSecurity">
+    <div class="card-header">
+      Users
+      <span class="badge badge-neutral" x-text="users.length + ' users'"></span>
+    </div>
+    <div class="card-body" style="padding:0;">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Name</th>
+            <th>Source</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="u in users" :key="u.user_id">
+            <tr>
+              <td x-text="u.email" style="font-weight:500;"></td>
+              <td x-text="u.display_name || '—'"></td>
+              <td>
+                <span class="badge badge-neutral" x-text="u.auth_source || 'local'"></span>
+                <div style="font-size:0.74rem; color:var(--text-dim);"
+                     x-text="(u.sso_groups || []).join(', ')"></div>
+              </td>
+              <td>
+                <!-- SSO users get their permissions from the roles their groups
+                     match; the local role is only consulted for local accounts. -->
+                <span x-show="u.auth_source === 'sso' && (u.roles || []).length"
+                      style="font-size:0.82rem;" x-text="(u.roles || []).join(', ')"></span>
+                <span x-show="u.auth_source === 'sso' && !(u.roles || []).length"
+                      class="badge badge-fail" title="None of its groups is bound to a role">No access</span>
+                <select class="form-input" style="width:auto; padding:4px 8px; font-size:0.82rem;"
+                        x-show="u.auth_source !== 'sso'"
+                        :value="u.role" @change="updateUser(u.user_id, { role: $event.target.value })">
+                  <option value="admin">Admin</option>
+                  <option value="operator">Operator</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+              </td>
+              <td>
+                <span class="badge" :class="u.active ? 'badge-ok' : 'badge-neutral'" x-text="u.active ? 'Active' : 'Inactive'"></span>
+              </td>
+              <td>
+                <button class="btn btn-sm" @click="updateUser(u.user_id, { active: !u.active })" x-text="u.active ? 'Deactivate' : 'Activate'"></button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Roles -->
+  <div class="card" style="margin-top:20px;">
+    <div class="card-header">
+      Roles
+      <span class="badge badge-neutral" x-text="roles.length + ' roles'"></span>
+      <button class="btn btn-sm btn-primary" style="margin-left:auto;" x-show="canManageSecurity" @click="openRole(null)">+ New Role</button>
+    </div>
+    <div class="card-body" style="padding:0;">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Granted modules</th>
+            <th>SSO groups</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in roles" :key="r.role_id">
+            <tr>
+              <td style="font-weight:500;">
+                <span x-text="r.name"></span>
+                <span class="badge badge-neutral" x-show="r.builtin" style="margin-left:6px;">builtin</span>
+                <div style="font-size:0.76rem; color:var(--text-dim);" x-text="r.description"></div>
+              </td>
+              <td style="font-size:0.8rem;" x-text="grantSummary(r) || '—'"></td>
+              <td style="font-size:0.8rem;">
+                <span class="badge badge-warn" x-show="r.all_sso_users">every SSO user</span>
+                <span x-text="(r.sso_groups || []).join(', ') || (r.all_sso_users ? '' : '—')"></span>
+              </td>
+              <td style="white-space:nowrap;">
+                <button class="btn btn-sm" x-show="canManageSecurity" @click="openRole(r)">Edit</button>
+                <button class="btn btn-sm btn-danger" x-show="canManageSecurity && !r.builtin" @click="deleteRole(r)">Delete</button>
+                <span x-show="!canManageSecurity" style="color:var(--text-dim); font-size:0.8rem;">Read-only</span>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Role editor -->
+  <template x-if="roleForm">
+    <div class="modal-overlay" @click.self="roleForm = null">
+      <div class="modal-card">
+        <div class="modal-header" x-text="roleForm.role_id ? 'Edit role' : 'New role'"></div>
+        <div class="modal-body" style="max-height:65vh; overflow:auto;">
+          <div class="form-row">
+            <label>Name</label>
+            <input type="text" x-model="roleForm.name" :disabled="roleForm.builtin"
+                   placeholder="dns-operators">
+            <div class="form-hint" x-show="roleForm.builtin">
+              Builtin roles cannot be renamed or deleted — local accounts resolve
+              their permissions through them.
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Description</label>
+            <input type="text" x-model="roleForm.description">
+          </div>
+          <div class="form-row">
+            <label>SSO groups</label>
+            <input type="text" x-model="roleForm.groupsText"
+                   placeholder="dns-team, sre-oncall">
+            <div class="form-hint">
+              Comma-separated IdP group values. A user gets the union of every
+              role matching one of their groups, taking the highest level per module.
+            </div>
+            <label style="display:flex; align-items:center; gap:6px; margin-top:8px; cursor:pointer;">
+              <input type="checkbox" x-model="roleForm.allSsoUsers">
+              Every SSO user gets this role, whatever their groups
+            </label>
+            <div class="form-hint" x-show="roleForm.allSsoUsers">
+              A baseline for anyone the IdP lets in, on top of what their groups grant;
+              it can grant readonly at most. Who can sign in at all is set on the IdP.
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Permissions</label>
+            <table class="data-table">
+              <tbody>
+                <template x-for="m in modules" :key="m.key">
+                  <tr>
+                    <td x-text="m.label"></td>
+                    <td style="width:130px;">
+                      <select style="width:100%; padding:4px 8px; font-size:0.82rem;"
+                              x-model="roleForm.permissions[m.key]">
+                        <template x-for="lvl in levels" :key="lvl">
+                          <option :value="lvl" x-text="lvl"></option>
+                        </template>
+                      </select>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" @click="roleForm = null">Cancel</button>
+          <button class="btn btn-primary" @click="saveRole()" :disabled="roleSaving">
+            <span x-text="roleSaving ? 'Saving…' : 'Save'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- My effective permissions: the quickest way to tell whether a group
+       mapping actually landed. -->
+  <div class="card" style="margin-top:20px;">
+    <div class="card-header">My effective permissions</div>
+    <div class="card-body">
+      <div style="font-size:0.82rem; color:var(--text-muted); margin-bottom:10px;">
+        Auth source <strong x-text="myPerms.auth_source || '—'"></strong>
+        · Roles <strong x-text="(myPerms.roles || []).join(', ') || 'none'"></strong>
+        · Groups <strong x-text="(myPerms.sso_groups || []).join(', ') || 'none'"></strong>
+      </div>
+      <table class="data-table">
+        <tbody>
+          <template x-for="m in modules" :key="m.key">
+            <tr>
+              <td x-text="m.label"></td>
+              <td style="width:120px;">
+                <span class="badge" :class="levelBadge((myPerms.modules || {})[m.key])"
+                      x-text="(myPerms.modules || {})[m.key] || 'none'"></span>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Session & Security Settings -->
+  <div class="card" style="margin-top:20px;" x-show="canManageSecurity">
+    <div class="card-header">Session &amp; Security</div>
+    <div class="card-body">
+      <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+        <label style="font-size:0.84rem; font-weight:600; min-width:180px;">Session timeout</label>
+        <input class="form-input" type="number" min="1" max="8760" step="1"
+               x-model.number="sessionTimeoutHours"
+               style="width:100px; text-align:right;">
+        <span style="font-size:0.82rem; color:var(--text-muted);">hours</span>
+        <span style="font-size:0.78rem; color:var(--text-dim);"
+              x-text="sessionTimeoutHours >= 24 ? '(' + Math.round(sessionTimeoutHours / 24 * 10) / 10 + ' days)' : ''"></span>
+      </div>
+      <div style="font-size:0.78rem; color:var(--text-dim); margin-top:6px;">
+        How long a login session stays valid before requiring re-authentication. Takes effect on next login.
+      </div>
+      <div style="margin-top:14px; display:flex; gap:8px; align-items:center;">
+        <button class="btn btn-primary btn-sm" @click="saveSettings()" :disabled="settingsSaving">
+          <span x-text="settingsSaving ? 'Saving…' : 'Save'"></span>
+        </button>
+        <span x-show="settingsSaved" style="color:var(--ok); font-size:0.82rem;">Saved</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function securityPanel() {
+  return {
+    users: [],
+    roles: [],
+    modules: [],
+    levels: ["none", "readonly", "admin"],
+    myPerms: {},
+    canManageSecurity: false,
+    roleForm: null,
+    roleSaving: false,
+    sessionTimeoutHours: 168,
+    settingsSaving: false,
+    settingsSaved: false,
+
+    async load() {
+      if (!await Portal.requireModule("security", "readonly")) return;
+      await Portal.loadPermissions({ force: true });
+      this.canManageSecurity = Portal.can("security", "admin");
+      const [modulesResp, levelsResp] = await Promise.all([
+        Portal.apiFetch("/api/rbac/modules"),
+        Portal.apiFetch("/api/rbac/levels"),
+      ]);
+      if (modulesResp && modulesResp.ok) this.modules = await modulesResp.json();
+      if (levelsResp && levelsResp.ok) this.levels = await levelsResp.json();
+      if (this.canManageSecurity) {
+        const [, settingsResp] = await Promise.all([
+          this.loadUsers(),
+          Portal.apiFetch("/api/settings"),
+        ]);
+        if (settingsResp && settingsResp.ok) {
+          const s = await settingsResp.json();
+          this.sessionTimeoutHours = Number(s.session_timeout_hours) || 168;
+        }
+      }
+      await Promise.all([this.loadRoles(), this.loadMyPerms()]);
+    },
+
+    async loadRoles() {
+      const resp = await Portal.apiFetch("/api/rbac/roles");
+      if (resp && resp.ok) this.roles = await resp.json();
+    },
+
+    async loadUsers() {
+      if (!this.canManageSecurity) return;
+      const resp = await Portal.apiFetch("/api/users?limit=200");
+      if (resp && resp.ok) this.users = await resp.json();
+    },
+
+    async loadMyPerms() {
+      // Bypasses the Portal cache so the table reflects the edit just saved.
+      this.myPerms = await Portal.loadPermissions({ force: true }) || {};
+    },
+
+    grantSummary(role) {
+      return Object.entries(role.permissions || {})
+        .filter(([, lvl]) => lvl && lvl !== "none")
+        .map(([mod, lvl]) => mod + ":" + lvl)
+        .join(", ");
+    },
+
+    levelBadge(level) {
+      if (level === "admin") return "badge-ok";
+      if (level === "readonly") return "badge-warn";
+      return "badge-neutral";
+    },
+
+    permissionValue(role, moduleKey) {
+      const permissions = role && role.permissions;
+      if (!permissions) return "none";
+      const cleanLevel = (value) => {
+        const level = String(value || "").replace(/^AccessLevel\./, "").toLowerCase();
+        return this.levels.includes(level) ? level : "";
+      };
+      const direct = cleanLevel(permissions[moduleKey]);
+      if (direct) return direct;
+
+      const wanted = String(moduleKey).toLowerCase();
+      if (Array.isArray(permissions)) {
+        for (const token of permissions) {
+          const [rawModule, rawLevel] = String(token).split(":", 2);
+          if (rawModule && rawModule.toLowerCase() === wanted) {
+            return cleanLevel(rawLevel) || "none";
+          }
+        }
+        return "none";
+      }
+
+      for (const [rawModule, rawLevel] of Object.entries(permissions)) {
+        const moduleName = String(rawModule).replace(/^Module\./, "").toLowerCase();
+        if (moduleName === wanted) return cleanLevel(rawLevel) || "none";
+      }
+      return "none";
+    },
+
+    openRole(role) {
+      if (!this.canManageSecurity) return;
+      // Every module gets an explicit entry so the selects are never blank.
+      const permissions = {};
+      for (const m of this.modules) {
+        permissions[m.key] = this.permissionValue(role, m.key);
+      }
+      this.roleForm = {
+        role_id: role ? role.role_id : null,
+        name: role ? role.name : "",
+        description: role ? role.description : "",
+        builtin: role ? !!role.builtin : false,
+        groupsText: role ? (role.sso_groups || []).join(", ") : "",
+        allSsoUsers: role ? !!role.all_sso_users : false,
+        permissions,
+      };
+    },
+
+    async saveRole() {
+      if (!this.canManageSecurity) return;
+      const form = this.roleForm;
+      if (!form) return;
+      if (!form.name.trim()) {
+        Portal.toast("Name is required", "error");
+        return;
+      }
+      const body = {
+        name: form.name.trim(),
+        description: form.description || "",
+        permissions: form.permissions,
+        sso_groups: form.groupsText.split(",").map(s => s.trim()).filter(Boolean),
+        all_sso_users: !!form.allSsoUsers,
+      };
+      this.roleSaving = true;
+      const resp = form.role_id
+        ? await Portal.apiFetch("/api/rbac/roles/" + encodeURIComponent(form.role_id),
+                                { method: "PATCH", body: JSON.stringify(body) })
+        : await Portal.apiFetch("/api/rbac/roles",
+                                { method: "POST", body: JSON.stringify(body) });
+      this.roleSaving = false;
+      if (resp && resp.ok) {
+        this.roleForm = null;
+        Portal.toast("Role saved", "success");
+        await Promise.all([this.loadRoles(), this.loadMyPerms(), this.loadUsers()]);
+      } else {
+        let detail = "Failed to save role";
+        try { detail = (await resp.json()).detail || detail; } catch (_) {}
+        Portal.toast(detail, "error");
+      }
+    },
+
+    async deleteRole(role) {
+      if (!this.canManageSecurity) return;
+      if (!confirm("Delete role '" + role.name + "'?")) return;
+      const resp = await Portal.apiFetch(
+        "/api/rbac/roles/" + encodeURIComponent(role.role_id), { method: "DELETE" });
+      if (resp && resp.ok) {
+        Portal.toast("Role deleted", "success");
+        await Promise.all([this.loadRoles(), this.loadMyPerms(), this.loadUsers()]);
+      } else {
+        let detail = "Failed to delete role";
+        try { detail = (await resp.json()).detail || detail; } catch (_) {}
+        Portal.toast(detail, "error");
+      }
+    },
+
+    async updateUser(userId, patch) {
+      if (!this.canManageSecurity) return;
+      const resp = await Portal.apiFetch("/api/users/" + userId, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("User updated", "success");
+        this.load();
+      } else {
+        Portal.toast("Update failed", "error");
+      }
+    },
+
+    async saveSettings() {
+      if (!this.canManageSecurity) return;
+      this.settingsSaving = true;
+      this.settingsSaved = false;
+      const resp = await Portal.apiFetch("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ session_timeout_hours: String(this.sessionTimeoutHours) }),
+      });
+      this.settingsSaving = false;
+      if (resp && resp.ok) {
+        this.settingsSaved = true;
+        Portal.toast("Session settings saved", "success");
+        setTimeout(() => { this.settingsSaved = false; }, 3000);
+      } else {
+        Portal.toast("Failed to save settings", "error");
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,1054 @@
+{% extends "base.html" %}
+{% block title %}Probes{% endblock %}
+{% block topbar_title %}Probe Management{% endblock %}
+{% block topbar_actions %}
+  <div x-data style="display:flex;gap:8px;align-items:center;">
+    <button class="btn btn-sm" @click="window.dispatchEvent(new CustomEvent('open-import-probes'))"
+      x-show="Portal.canAdmin('probes')"
+      :disabled="$store.probeImport?.running"
+      style="display:inline-flex;align-items:center;gap:5px;">
+      <svg x-show="$store.probeImport?.running" width="14" height="14" viewBox="0 0 24 24" class="hc-spin">
+        <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="31 31" stroke-linecap="round"/>
+      </svg>
+      <span x-text="$store.probeImport?.running ? 'Importing…' : '↓ Import Probes'"></span>
+    </button>
+    <button class="btn btn-sm" @click="window.dispatchEvent(new CustomEvent('run-health-check-all'))"
+      x-show="Portal.canAdmin('probes')"
+      :disabled="$store.probeHC?.running"
+      style="display:inline-flex;align-items:center;gap:5px;">
+      <svg x-show="$store.probeHC?.running" width="14" height="14" viewBox="0 0 24 24" class="hc-spin">
+        <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="31 31" stroke-linecap="round"/>
+      </svg>
+      <span x-text="$store.probeHC?.running ? 'Checking All...' : 'Check All'"></span>
+    </button>
+    <button class="btn btn-sm btn-primary" x-data @click="$dispatch('open-add-probe-async')"
+      x-show="Portal.canAdmin('probes')">+ Add Probe</button>
+  </div>
+{% endblock %}
+
+{% block content %}
+<div x-data="probesPage()" x-init="load()"
+  @run-health-check-all.window="runHealthCheckAll()"
+  @open-import-probes.window="showImportModal = true"
+  @open-add-probe-async.window="openAddModal()"
+  @open-add-probe.window="openAddModal()">
+
+  <!-- Add/Edit Modal -->
+  <template x-if="showAdd">
+    <div style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;"
+         @click.self="showAdd = false">
+      <div class="card" style="width:520px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="card-header" x-text="editId ? 'Edit Probe' : 'Register Probe'"></div>
+        <div class="card-body" style="overflow-y:auto;">
+          <!-- Managed VM Picker (new probe only) -->
+          <template x-if="!editId">
+            <div class="vm-picker-wrap" style="margin-bottom:16px;">
+              <!-- Toggle header -->
+              <button type="button" class="vm-picker-toggle"
+                :class="showVMPicker ? 'vm-picker-toggle--open' : ''"
+                @click="showVMPicker = !showVMPicker; if(showVMPicker && !managedVMs.length) loadManagedVMs()">
+                <span style="display:flex;align-items:center;gap:7px;">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;color:var(--accent)"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  <span>Select from Managed VM</span>
+                  <span style="font-weight:400;color:var(--text-dim);font-size:0.82em;">(optional)</span>
+                </span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                  style="flex-shrink:0;transition:transform 0.2s ease;"
+                  :style="showVMPicker ? 'transform:rotate(180deg)' : 'transform:rotate(0deg)'">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+
+              <!-- Expanded body -->
+              <template x-if="showVMPicker">
+                <div class="vm-picker-body">
+                  <!-- Filter input -->
+                  <div style="padding:10px 12px 6px;">
+                    <input class="form-input" x-model="vmFilter"
+                      placeholder="Filter by name or DC…"
+                      style="font-size:0.88em;" @input.stop>
+                  </div>
+
+                  <!-- Loading -->
+                  <template x-if="vmsLoading">
+                    <div style="padding:20px;text-align:center;color:var(--text-muted);font-size:0.85em;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" class="hc-spin" style="vertical-align:middle;margin-right:5px;"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="31 31" stroke-linecap="round"/></svg>
+                      Loading…
+                    </div>
+                  </template>
+
+                  <!-- Empty -->
+                  <template x-if="!vmsLoading && filteredVMs().length === 0">
+                    <div style="padding:16px 12px;text-align:center;color:var(--text-dim);font-size:0.85em;"
+                      x-text="managedVMs.length === 0 ? 'No managed VMs found.' : 'No VMs match the filter.'"></div>
+                  </template>
+
+                  <!-- VM list -->
+                  <div style="max-height:230px;overflow-y:auto;padding:4px 8px 8px;">
+                    <template x-for="vm in filteredVMs()" :key="vm.resource_id">
+                      <div style="margin-bottom:3px;">
+                        <!-- VM row -->
+                        <div class="vm-row"
+                          :class="{
+                            'vm-row--selected': selectedVM && selectedVM.resource_id === vm.resource_id,
+                            'vm-row--disabled': !isVMSelectable(vm)
+                          }"
+                          :title="isVMRegistered(vm)
+                                    ? registeredTitle(vm)
+                                    : (getVMIPs(vm).length ? '' : 'No IP address — cannot be used as a probe')"
+                          @click="if(!isVMSelectable(vm)) return; const ips = getVMIPs(vm); if(ips.length === 1) { selectVMIP(vm, ips[0]); } else { selectedVM = (selectedVM && selectedVM.resource_id === vm.resource_id) ? null : vm; }">
+                          <!-- Left: name + dc -->
+                          <div style="min-width:0;flex:1;">
+                            <div style="font-weight:600;font-size:0.88em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" x-text="vm.name"></div>
+                            <div style="font-size:0.75em;color:var(--text-muted);margin-top:1px;text-transform:uppercase;letter-spacing:0.3px;" x-text="vm.dc_name || '—'"></div>
+                          </div>
+                          <!-- Right: status + IPs -->
+                          <div style="text-align:right;flex-shrink:0;margin-left:10px;display:flex;flex-direction:column;align-items:flex-end;gap:3px;">
+                            <template x-if="isVMRegistered(vm)">
+                              <span class="badge badge-neutral">REGISTERED</span>
+                            </template>
+                            <template x-if="!isVMRegistered(vm)">
+                              <span class="badge"
+                                :class="vm.status === 'ACTIVE' ? 'badge-ok' : (vm.status === 'ERROR' ? 'badge-fail' : 'badge-warn')"
+                                x-text="vm.status"></span>
+                            </template>
+                            <span style="font-size:0.72em;color:var(--text-muted);font-family:'JetBrains Mono',monospace;"
+                              x-text="getVMIPs(vm).join(' · ') || 'no IP'"></span>
+                          </div>
+                          <!-- Check icon when selected -->
+                          <template x-if="selectedVM && selectedVM.resource_id === vm.resource_id">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-left:8px;"><polyline points="20 6 9 17 4 12"/></svg>
+                          </template>
+                        </div>
+                        <!-- IP selector panel (multi-IP) -->
+                        <template x-if="selectedVM && selectedVM.resource_id === vm.resource_id && getVMIPs(vm).length > 1">
+                          <div class="vm-ip-panel">
+                            <div style="font-size:0.78em;color:var(--text-muted);margin-bottom:7px;">
+                              Choose an IP as the probe hostname:
+                            </div>
+                            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                              <template x-for="ip in getVMIPs(vm)" :key="ip">
+                                <button class="btn btn-sm vm-ip-btn"
+                                  @click.stop="selectVMIP(vm, ip)" x-text="ip"></button>
+                              </template>
+                            </div>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+          <div class="form-group">
+            <label class="form-label">Type</label>
+            <select class="form-input" x-model="form.probe_type">
+              <option value="ssh">SSH (Linux probe)</option>
+              <option value="infoblox">Infoblox (NIOS management)</option>
+              <option value="http">HTTP</option>
+              <option value="dns">DNS</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" x-text="form.probe_type === 'infoblox' ? 'Management IP' : 'Hostname (SSH target)'"></label>
+            <input class="form-input" x-model="form.hostname"
+              :placeholder="form.probe_type === 'infoblox' ? '192.0.2.1 (port_management IP)' : 'probe-sjc11.example.com'">
+            <small style="color:var(--text-muted);font-size:0.8em;" x-show="form.probe_type !== 'infoblox'">
+              SSH target used for both health checks and DC verify runs.
+            </small>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Display Name <small style="color:var(--text-muted);font-weight:400;">(optional)</small></label>
+            <input class="form-input" x-model="form.name" placeholder="e.g. JED01 Probe">
+            <small style="color:var(--text-muted);font-size:0.8em;">Friendly label shown in the UI; defaults to hostname when empty.</small>
+          </div>
+          <div class="form-group">
+            <label class="form-label">DC Name</label>
+            <input class="form-input" x-model="form.dc_name" placeholder="sjc11">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Region</label>
+            <input class="form-input" x-model="form.region" placeholder="ema">
+            <small style="color:var(--text-muted);font-size:0.8em;">
+              Region key matching <code>ssh_profiles.yaml → probe.regions</code> (e.g. <code>nam</code>, <code>ema</code>, <code>apac</code>).
+            </small>
+          </div>
+          <!-- SSH user override (stored in config.user) -->
+          <template x-if="form.probe_type !== 'infoblox'">
+            <div class="form-group">
+              <label class="form-label">SSH User <small style="color:var(--text-muted);font-weight:400;">(optional override)</small></label>
+              <input class="form-input" x-model="form.user" placeholder="liozzazhang">
+              <small style="color:var(--text-muted);font-size:0.8em;">
+                Overrides the default user in <code>ssh_profiles.yaml</code>. Leave blank to use the yaml default.
+              </small>
+            </div>
+          </template>
+          <!-- Key Auth Only toggle (SSH / non-infoblox probes) -->
+          <template x-if="form.probe_type !== 'infoblox'">
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;">
+                <input type="checkbox" x-model="form.key_only" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer;">
+                <span style="font-size:0.85rem;font-weight:500;color:var(--text-muted);">Key Auth Only</span>
+              </label>
+              <small style="color:var(--text-dim);font-size:0.8em;margin-top:4px;display:block;">
+                Skip password auth (sshpass). Use for key-only hosts (e.g. cloud instances).
+              </small>
+            </div>
+          </template>
+          <!-- Per-probe password secret reference (SSH / non-infoblox probes) -->
+          <template x-if="form.probe_type !== 'infoblox' && !form.key_only && !form.key_secret_ref">
+            <div class="form-group">
+              <label class="form-label">
+                Password Secret
+                <small style="color:var(--text-muted);font-weight:400;">(optional)</small>
+              </label>
+              <select class="form-input"
+                      x-model="form.password_secret_ref"
+                      x-init="$nextTick(() => { $el.value = form.password_secret_ref || ''; })">
+                <!--
+                  Two points to get right on an Alpine-bound <select>:
+
+                  1) The x-for must render every known name unconditionally.
+                     Filtering the bound ref out of the loop deletes the
+                     <option> the user just selected; the browser then falls
+                     back to index 0, so the selection visibly snaps back to
+                     "Use global".  The x-if below therefore only fires for a
+                     ref that is *not* in the list (legacy or renamed secret),
+                     which keeps picking a known name a no-op for the DOM.
+
+                  2) ``x-init`` + ``$nextTick`` re-asserts ``$el.value`` after
+                     the x-for has materialised its options.  Without it,
+                     browsers fall back to the first option whenever the saved
+                     value isn't present at mount time — saving stays correct
+                     but the displayed selection is wrong when reopening.
+                -->
+                <option value="">— Use global probe password —</option>
+                <template x-if="form.password_secret_ref
+                                && !secretRefs.includes(form.password_secret_ref)">
+                  <option :value="form.password_secret_ref"
+                          x-text="form.password_secret_ref + ' (not in current list)'"></option>
+                </template>
+                <template x-for="name in secretRefs" :key="name">
+                  <option :value="name" x-text="name"></option>
+                </template>
+              </select>
+              <small style="color:var(--text-muted);font-size:0.8em;">
+                References a named secret defined in <code>ssh_profiles.yaml</code> under
+                <code>secrets:</code>. Only the name is stored in the database; the actual
+                password is resolved at runtime via env / inline / file.
+              </small>
+            </div>
+          </template>
+          <!-- Per-probe SSH key secret (SSH / non-infoblox probes) -->
+          <template x-if="form.probe_type !== 'infoblox' && !form.key_only">
+            <div class="form-group">
+              <label class="form-label">
+                SSH Key Secret
+                <small style="color:var(--text-muted);font-weight:400;">(optional)</small>
+              </label>
+              <select class="form-input"
+                      x-model="form.key_secret_ref"
+                      x-init="$nextTick(() => { $el.value = form.key_secret_ref || ''; })">
+                <option value="">— None (password / global) —</option>
+                <template x-if="form.key_secret_ref
+                                && !keySecretRefs.includes(form.key_secret_ref)">
+                  <option :value="form.key_secret_ref"
+                          x-text="form.key_secret_ref + ' (not in current list)'"></option>
+                </template>
+                <template x-for="name in keySecretRefs" :key="name">
+                  <option :value="name" x-text="name"></option>
+                </template>
+              </select>
+              <small style="color:var(--text-muted);font-size:0.8em;">
+                References an <strong>SSH Key</strong> secret from
+                <a href="/portal/admin/secrets">Admin → Secrets</a>. The private key is encrypted at
+                rest and materialised to a temporary <code>0600</code> file only during the check —
+                never mounted or left on disk. Selecting a key forces key-based auth (no password).
+              </small>
+            </div>
+          </template>
+          <!-- Infoblox-specific: instance name (stored in config) -->
+          <template x-if="form.probe_type === 'infoblox'">
+            <div class="form-group">
+              <label class="form-label">Instance Name <small style="color:var(--text-muted);font-weight:400;">(optional)</small></label>
+              <input class="form-input" x-model="form.instance_name" placeholder="NS1, ENS2, …">
+              <small style="color:var(--text-muted);font-size:0.8em;">Friendly label matching the compute.yaml instance_name</small>
+            </div>
+          </template>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button class="btn" @click="showAdd = false; editId = null; resetForm()">Cancel</button>
+            <button class="btn btn-primary" @click="save()">
+              <span x-text="editId ? 'Update' : 'Register'"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Import Modal -->
+  <template x-if="showImportModal">
+    <div style="position:fixed;inset:0;z-index:210;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;"
+         @click.self="showImportModal = false">
+      <div class="card" style="width:620px;max-width:94vw;">
+        <div class="card-header">Import Probes</div>
+        <div class="card-body">
+          <div class="form-group">
+            <label class="form-label">Import Type</label>
+            <select class="form-input" x-model="importType">
+              <option value="ssh">SSH Probes</option>
+              <option value="infoblox">Infoblox Probes</option>
+            </select>
+          </div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-header" style="font-size:0.9rem;">Import Source & Logic</div>
+            <div class="card-body" style="font-size:0.88rem;line-height:1.5;color:var(--text-muted);">
+              <template x-if="importType === 'ssh'">
+                <div>
+                  <div><strong>Source:</strong> <code>ssh_profiles.yaml</code> -> <code>probe.regions</code></div>
+                  <div><strong>Logic:</strong> 按 region/dc/host 列表导入，生成 <code>probe_type=ssh</code> 记录。</div>
+                  <div><strong>Note:</strong> 已存在同 hostname 的 probe 会跳过，只导入 yaml 中新增的条目。</div>
+                </div>
+              </template>
+              <template x-if="importType === 'infoblox'">
+                <div>
+                  <div><strong>Source:</strong> <code>verify.yaml dcs</code> + <code>dc/&lt;dc&gt;/compute.yaml</code></div>
+                  <div><strong>Logic:</strong> 读取 instances 的 management IP，生成 <code>probe_type=infoblox</code> 记录。</div>
+                  <div><strong>Note:</strong> 已存在同 hostname 的 probe 会跳过。</div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button class="btn" @click="showImportModal = false">Cancel</button>
+            <button class="btn btn-primary" @click="runImport()"
+              :disabled="$store.probeImport?.running"
+              x-text="$store.probeImport?.running ? 'Importing…' : 'Import'"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Last Check All Log -->
+  <template x-if="lastCheckLog">
+    <div class="card" style="margin-bottom:16px;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>Last Check All — <small x-text="Portal.formatRelative(lastCheckLog.checked_at)"></small></span>
+        <button class="btn btn-sm" @click="lastCheckLog = null" style="padding:2px 8px;">dismiss</button>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table" style="font-size:0.85em;">
+          <thead><tr><th>Probe</th><th>Health</th><th>Reason</th></tr></thead>
+          <tbody>
+            <template x-for="[host, info] of Object.entries(lastCheckLog.results)" :key="host">
+              <tr>
+                <td style="font-weight:600;" x-text="host"></td>
+                <td>
+                  <span class="badge" :class="info.health === 'healthy' ? 'badge-ok' : 'badge-fail'"
+                    x-text="info.health"></span>
+                </td>
+                <td style="color:var(--text-muted);font-size:0.9em;max-width:400px;word-break:break-word;"
+                  x-text="info.reason || '—'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+
+  <!-- Probes table -->
+  <div class="card">
+    <div class="card-header">
+      Registered Probes
+      <span class="badge badge-neutral" x-text="probes.length + ' total'"></span>
+      <div class="hc-master" x-show="probes.length > 0 && Portal.canAdmin('probes')">
+        <span class="hc-master-label">
+          Health-check logins
+          <span class="badge badge-fail" x-show="hcSwitch.enabled === false">off for all probes</span>
+          <span class="badge" x-show="hcSwitch.enabled !== false"
+            :class="hcOnCount() === probes.length ? 'badge-ok'
+                   : (hcOnCount() === 0 ? 'badge-neutral' : 'badge-warn')"
+            x-text="hcOnCount() + ' / ' + probes.length + ' on'"></span>
+          <span class="badge badge-fail" x-show="hcSuspendedCount() > 0"
+            x-text="hcSuspendedCount() + ' suspended'"></span>
+        </span>
+        <button class="btn btn-sm btn-danger" x-show="hcSwitch.enabled !== false"
+          :disabled="hcBusy" @click="setAllHealthChecks(false)">Switch all off</button>
+        <button class="btn btn-sm" x-show="hcSwitch.enabled === false"
+          :disabled="hcBusy" @click="setAllHealthChecks(true)">Switch back on</button>
+      </div>
+    </div>
+    <div class="hc-note" x-show="hcSwitch.enabled === false">
+      Health checks are switched off for all probes<span
+        x-text="(hcSwitch.changed_by ? ' by ' + hcSwitch.changed_by : '')
+          + (hcSwitch.changed_at ? ' ' + Portal.formatRelative(hcSwitch.changed_at) : '')"></span>.
+      No probe logs in to check its health — not on the schedule, not from
+      <strong>Check</strong> or <strong>Check All</strong> — and that includes
+      probes added later. Switching back on returns each probe to its own
+      setting below.
+    </div>
+    <div class="hc-note hc-note-info"
+      x-show="hcSwitch.enabled !== false && hcSwitch.config_file_enabled === false">
+      Scheduled health checks are off in <code>dns-eyes.yaml</code>
+      (<code>portal.probe_health_enabled: false</code>), so probes log in
+      only when someone presses <strong>Check</strong> or <strong>Check All</strong>.
+      The switches here still decide which probes that may reach.
+    </div>
+    <div class="hc-note" x-show="hcSuspendedCount() > 0">
+      A suspended probe has stopped logging in after repeated auth failures, so a
+      bad credential cannot keep hammering the account. Fix the credential, then
+      press <strong>Resume</strong> on that row. It also retries on its own once
+      the cooldown expires.
+    </div>
+    <div class="card-body" style="padding:0;">
+      <template x-if="probes.length === 0 && !loading">
+        <div class="empty-state">
+          <h3>No probes registered</h3>
+          <p>Add a probe to start monitoring DC connectivity</p>
+        </div>
+      </template>
+      <table class="data-table" x-show="probes.length > 0">
+        <thead>
+          <tr>
+            <th>Probe</th>
+            <th>DC</th>
+            <th>Region</th>
+            <th>Type</th>
+            <th>Status</th>
+            <th>Health</th>
+            <th>Last Seen</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="p in probes" :key="p.probe_id">
+            <tr>
+              <td>
+                <div style="font-weight:600;" x-text="p.name || p.hostname"></div>
+                <div style="font-size:0.78em;color:var(--text-muted);font-family:'JetBrains Mono',monospace;margin-top:1px;"
+                  x-show="p.name" x-text="p.hostname"></div>
+                <div x-show="p.config && p.config.instance_name"
+                  style="font-size:0.78em;color:var(--text-muted);margin-top:1px;"
+                  x-text="p.config?.instance_name ? '(' + p.config.instance_name + ')' : ''"></div>
+                <div x-show="p.config && p.config.user"
+                  style="font-size:0.75em;color:var(--text-dim);margin-top:1px;"
+                  x-text="p.config?.user ? 'user: ' + p.config.user : ''"></div>
+              </td>
+              <td style="text-transform:uppercase;" x-text="p.dc_name || '—'"></td>
+              <td x-text="p.region || '—'"></td>
+              <td>
+                <span class="badge"
+                  :class="p.probe_type === 'infoblox' ? 'badge-warn' : 'badge-neutral'"
+                  x-text="p.probe_type"></span>
+              </td>
+              <td>
+                <span class="badge"
+                  :class="{
+                    'badge-ok': p.status === 'active',
+                    'badge-fail': p.status === 'unreachable',
+                    'badge-neutral': p.status === 'disabled' || (!['active','unreachable'].includes(p.status))
+                  }"
+                  x-text="p.status"></span>
+              </td>
+              <td>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="badge"
+                    :class="{
+                      'badge-ok': (p.config && p.config.health) === 'healthy',
+                      'badge-fail': (p.config && p.config.health) === 'unhealthy',
+                      'badge-neutral': !(p.config && p.config.health)
+                    }"
+                    x-text="(p.config && p.config.health) || '—'"></span>
+                  <span class="badge badge-fail" x-show="p.config && p.config.health_suspended"
+                    title="Logins stopped after repeated auth failures">suspended</span>
+                  <small style="color:var(--text-muted);"
+                    x-show="p.config && p.config.health_checked_at"
+                    x-text="Portal.formatRelative(p.config?.health_checked_at)"></small>
+                </div>
+                <div x-show="p.config && p.config.health_reason"
+                  style="font-size:0.8em;color:var(--text-muted);max-width:260px;word-break:break-word;margin-top:2px;"
+                  x-text="p.config?.health_reason"></div>
+                <div class="hc-row-controls" x-show="Portal.canAdmin('probes')">
+                  <label class="hc-switch" :title="hcSwitch.enabled === false
+                      ? 'Off for all probes; this setting applies again once they are switched back on'
+                      : (hcEnabled(p)
+                        ? 'May log in to check health — click to stop its logins'
+                        : 'Never logs in to check health — click to allow it')">
+                    <input type="checkbox" :checked="hcEnabled(p)" :disabled="hcBusy"
+                      @change="setHealthChecks(p, $event.target.checked)">
+                    <span x-text="hcEnabled(p) ? 'checks on' : 'checks off'"></span>
+                    <span class="hc-overridden" x-show="hcSwitch.enabled === false">(all off)</span>
+                  </label>
+                  <button class="btn btn-sm" x-show="p.config && p.config.health_suspended"
+                    :disabled="hcBusy" @click="resumeHealthChecks(p)">Resume</button>
+                </div>
+              </td>
+              <td style="color:var(--text-muted);" x-text="Portal.formatRelative(p.last_seen_at)"></td>
+              <td style="text-align:right;white-space:nowrap;">
+                <button class="btn btn-sm hc-check-btn"
+                  @click="checkSingleProbe(p.probe_id, p.name || p.hostname, $event)"
+                  x-show="Portal.canAdmin('probes')">Check</button>
+                <button class="btn btn-sm" @click="editProbe(p)">Edit</button>
+                <button class="btn btn-sm btn-danger" @click="deleteProbe(p.probe_id)">Delete</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<style>
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hc-spin { animation: spin 1s linear infinite; }
+  .hc-check-btn:disabled { opacity: 0.5; pointer-events: none; }
+
+  /* ── Health-check switches ───────────────────────────────────────── */
+  .hc-master {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 400;
+  }
+  .hc-master-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85em;
+    color: var(--text-muted);
+  }
+  .hc-note {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--danger, #d64545) 8%, transparent);
+    font-size: 0.83em;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+  .hc-note-info {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .hc-overridden { color: var(--fail); }
+  .hc-row-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .hc-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.8em;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .hc-switch input { cursor: pointer; margin: 0; }
+  .hc-switch input:disabled { cursor: progress; }
+
+  /* ── Managed VM Picker ───────────────────────────────────────────── */
+  .vm-picker-wrap {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg-card);
+  }
+
+  .vm-picker-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: background var(--transition);
+  }
+  .vm-picker-toggle:hover { background: var(--bg-hover); }
+  .vm-picker-toggle--open {
+    background: var(--bg-hover);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .vm-picker-body {
+    background: var(--bg-surface);
+  }
+
+  /* Individual VM row */
+  .vm-row {
+    display: flex;
+    align-items: center;
+    padding: 9px 10px;
+    border-radius: var(--radius);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background var(--transition), border-color var(--transition);
+    background: transparent;
+  }
+  .vm-row:hover:not(.vm-row--disabled):not(.vm-row--selected) {
+    background: var(--bg-hover);
+    border-color: var(--border);
+  }
+  .vm-row--selected {
+    background: rgba(88, 166, 255, 0.08);
+    border-color: var(--accent);
+  }
+  .vm-row--selected:hover {
+    background: rgba(88, 166, 255, 0.12);
+  }
+  .vm-row--disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* IP selector panel */
+  .vm-ip-panel {
+    margin: 0 0 4px;
+    padding: 10px 12px;
+    background: var(--bg-deep);
+    border: 1px solid var(--accent);
+    border-top: none;
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .vm-ip-btn {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8em;
+    color: var(--accent);
+    border-color: rgba(88, 166, 255, 0.35);
+    background: rgba(88, 166, 255, 0.06);
+  }
+  .vm-ip-btn:hover {
+    background: rgba(88, 166, 255, 0.15);
+    border-color: var(--accent);
+  }
+</style>
+<script>
+document.addEventListener("alpine:init", () => {
+  Alpine.store("probeHC", { running: false });
+  Alpine.store("probeImport", { running: false });
+});
+
+function probesPage() {
+  return {
+    loading: true,
+    hcBusy: false,
+    hcSwitch: { enabled: true },
+    probes: [],
+    showAdd: false,
+    showImportModal: false,
+    importType: "ssh",
+    editId: null,
+    form: { hostname: "", name: "", user: "", region: "", dc_name: "", probe_type: "ssh", instance_name: "", key_only: false, password_secret_ref: "", key_secret_ref: "" },
+    lastCheckLog: null,
+
+    // Available named secret refs (names only, no values).
+    secretRefs: [],       // password secrets (yaml + DB)
+    keySecretRefs: [],    // ssh_key secrets (DB only)
+
+    // Managed VM picker state
+    managedVMs: [],
+    vmFilter: "",
+    showVMPicker: false,
+    selectedVM: null,
+    vmsLoading: false,
+
+    resetForm() {
+      this.form = { hostname: "", name: "", user: "", region: "", dc_name: "", probe_type: "ssh", instance_name: "", key_only: false, password_secret_ref: "", key_secret_ref: "" };
+      this.showVMPicker = false;
+      this.selectedVM = null;
+      this.vmFilter = "";
+    },
+
+    async loadSecretRefs() {
+      try {
+        const resp = await Portal.apiFetch("/api/probes/secret-refs");
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          this.secretRefs = Array.isArray(data?.names) ? data.names : [];
+        }
+      } catch (e) {
+        console.warn("loadSecretRefs error:", e);
+      }
+      try {
+        const resp2 = await Portal.apiFetch("/api/probes/secret-refs?type=ssh_key");
+        if (resp2 && resp2.ok) {
+          const data2 = await resp2.json();
+          this.keySecretRefs = Array.isArray(data2?.names) ? data2.names : [];
+        }
+      } catch (e) {
+        console.warn("loadKeySecretRefs error:", e);
+      }
+    },
+
+    async loadManagedVMs() {
+      if (this.vmsLoading) return;
+      this.vmsLoading = true;
+      try {
+        // Refresh the probe list alongside the VMs so the "already
+        // registered" state shown in the picker cannot be stale.
+        const [vmResp] = await Promise.all([
+          Portal.apiFetch("/api/clouds/resources?resource_type=compute&managed_only=true&limit=500"),
+          this._refresh(),
+        ]);
+        if (vmResp && vmResp.ok) this.managedVMs = await vmResp.json();
+      } catch (e) {
+        console.warn("loadManagedVMs error:", e);
+      } finally {
+        this.vmsLoading = false;
+      }
+    },
+
+    getVMIPs(vm) {
+      const addresses = vm.detail?.addresses || {};
+      const ips = [];
+      for (const nets of Object.values(addresses)) {
+        for (const ip of (Array.isArray(nets) ? nets : [])) ips.push(ip);
+      }
+      return ips;
+    },
+
+    filteredVMs() {
+      const q = this.vmFilter.toLowerCase().trim();
+      return this.managedVMs.filter(vm =>
+        !q || vm.name.toLowerCase().includes(q) || (vm.dc_name || "").toLowerCase().includes(q)
+      );
+    },
+
+    // Hostnames already registered as probes. Lower-cased because IPv6
+    // literals differ only in letter case between the cloud inventory and
+    // whatever the operator typed when registering the probe by hand.
+    get registeredHostnames() {
+      return new Set(this.probes.map(p => (p.hostname || "").toLowerCase()));
+    },
+
+    // IPs of this VM that are already probe hostnames.
+    vmRegisteredIPs(vm) {
+      const registered = this.registeredHostnames;
+      return this.getVMIPs(vm).filter(ip => registered.has(ip.toLowerCase()));
+    },
+
+    // The probe, if any, that already covers this VM.  IPs are the primary
+    // signal because selectVMIP() writes the chosen IP into form.hostname.
+    // The VM name is a fallback so a rebuilt VM that came back on a new
+    // address is still recognised instead of being registered a second time.
+    vmProbeMatch(vm) {
+      const byIP = this.vmRegisteredIPs(vm);
+      if (byIP.length) return { probeHost: byIP.join(", "), matchedOn: "IP" };
+      const vmName = (vm.name || "").toLowerCase();
+      const hit = vmName && this.probes.find(p => (p.name || "").toLowerCase() === vmName);
+      if (hit) return { probeHost: hit.hostname, matchedOn: "name" };
+      return null;
+    },
+
+    // One probe per machine: any match means the VM is off-limits, since a
+    // second probe for the same host would double-count it in verify runs.
+    isVMRegistered(vm) {
+      return this.vmProbeMatch(vm) !== null;
+    },
+
+    registeredTitle(vm) {
+      const m = this.vmProbeMatch(vm);
+      if (!m) return "";
+      return `Already registered as probe ${m.probeHost} (matched on ${m.matchedOn})`;
+    },
+
+    isVMSelectable(vm) {
+      return this.getVMIPs(vm).length > 0 && !this.isVMRegistered(vm);
+    },
+
+    selectVMIP(vm, ip) {
+      if (this.registeredHostnames.has((ip || "").toLowerCase())) {
+        Portal.toast(ip + " is already registered as a probe", "warning");
+        return;
+      }
+      this.form.hostname = ip;
+      if (!this.form.name) this.form.name = vm.name;
+      if (!this.form.dc_name) this.form.dc_name = vm.dc_name || "";
+      this.form.probe_type = "ssh";
+      this.selectedVM = null;
+      this.showVMPicker = false;
+      this.vmFilter = "";
+    },
+
+    async load() {
+      this.loading = true;
+      const resp = await Portal.apiFetch("/api/probes");
+      if (resp && resp.ok) this.probes = await resp.json();
+      await this.loadHealthSwitch();
+      this.loading = false;
+      // Lazy-load named secret refs so they're available when the user opens
+      // the add/edit modal.  This is a small, non-sensitive metadata fetch.
+      this.loadSecretRefs();
+      if (!this._timer) {
+        this._timer = setInterval(() => this._refresh(), 30000);
+      }
+    },
+
+    async runImport() {
+      if (Alpine.store("probeImport").running) return;
+      Alpine.store("probeImport").running = true;
+      try {
+        const resp = await Portal.apiFetch("/api/probes/import", {
+          method: "POST",
+          body: JSON.stringify({ import_type: this.importType }),
+        });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          Portal.toast(data.detail || `Imported ${data.imported} probe(s)`,
+            data.imported > 0 ? "success" : "info");
+          this.showImportModal = false;
+          await this.load();
+        } else {
+          const err = resp ? await resp.text() : "no response";
+          Portal.toast("Import failed: " + err, "error");
+        }
+      } catch (e) {
+        Portal.toast("Import error: " + e.message, "error");
+      } finally {
+        Alpine.store("probeImport").running = false;
+      }
+    },
+
+    async runHealthCheckAll() {
+      if (Alpine.store("probeHC").running) return;
+      Alpine.store("probeHC").running = true;
+      try {
+        const resp = await Portal.apiFetch("/api/probes/health-check", { method: "POST" });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          this.lastCheckLog = data;
+          const results = data.results || {};
+          const healthy = Object.values(results).filter(r => r.health === "healthy").length;
+          const total = Object.keys(results).length;
+          Portal.toast(`Health check done — ${healthy}/${total} healthy`, healthy === total ? "success" : "error");
+          await this._refresh();
+        } else {
+          Portal.toast("Health check failed", "error");
+        }
+      } catch (e) {
+        Portal.toast("Health check error: " + e.message, "error");
+      } finally {
+        Alpine.store("probeHC").running = false;
+      }
+    },
+
+    // ── Health-check switches ──────────────────────────────────────
+    // Absent means on, so probes that predate the flag keep checking.
+    hcEnabled(p) {
+      return !(p.config && p.config.health_check_enabled === false);
+    },
+
+    hcOnCount() {
+      return this.probes.filter(p => this.hcEnabled(p)).length;
+    },
+
+    hcSuspendedCount() {
+      return this.probes.filter(p => p.config && p.config.health_suspended).length;
+    },
+
+    async _hcPost(url, body, okMsg) {
+      if (this.hcBusy) return;
+      this.hcBusy = true;
+      try {
+        const resp = await Portal.apiFetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: body === null ? undefined : JSON.stringify(body),
+        });
+        if (resp && resp.ok) {
+          Portal.toast(okMsg, "success");
+          await this._refresh();
+        } else {
+          Portal.toast("Could not update health checks", "error");
+        }
+      } catch (e) {
+        Portal.toast("Could not update health checks: " + e.message, "error");
+      } finally {
+        this.hcBusy = false;
+      }
+    },
+
+    async setHealthChecks(p, enabled) {
+      await this._hcPost(
+        "/api/probes/" + p.probe_id + "/scheduled-health-checks", { enabled },
+        (p.name || p.hostname) + ": health checks " + (enabled ? "on" : "off"),
+      );
+    },
+
+    async setAllHealthChecks(enabled) {
+      const question = enabled
+        ? "Switch health checks back on? Each probe returns to its own on/off setting."
+        : "Switch health checks off for all probes? No probe will log in to check "
+          + "health, including probes added later, until this is switched back on.";
+      if (!confirm(question)) return;
+      await this._hcPost(
+        "/api/probes/scheduled-health-checks", { enabled },
+        `Health checks switched ${enabled ? "on" : "off"} for all probes`,
+      );
+    },
+
+    async resumeHealthChecks(p) {
+      await this._hcPost(
+        "/api/probes/" + p.probe_id + "/scheduled-health-checks/resume", null,
+        (p.name || p.hostname) + ": suspension cleared",
+      );
+    },
+
+    async checkSingleProbe(probeId, hostname, evt) {
+      const btn = evt.target.closest("button");
+      if (!btn || btn.disabled) return;
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "...";
+      try {
+        const resp = await Portal.apiFetch("/api/probes/" + probeId + "/health-check", { method: "POST" });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          const msg = hostname + ": " + data.health + (data.reason ? " — " + data.reason : "");
+          Portal.toast(msg, data.health === "healthy" ? "success" : "error");
+          await this._refresh();
+        } else {
+          const err = resp ? await resp.text() : "no response";
+          Portal.toast("Health check failed: " + err, "error");
+        }
+      } catch (e) {
+        Portal.toast("Health check error: " + e.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    },
+
+    async _refresh() {
+      const resp = await Portal.apiFetch("/api/probes");
+      if (resp && resp.ok) this.probes = await resp.json();
+      await this.loadHealthSwitch();
+    },
+
+    async loadHealthSwitch() {
+      const resp = await Portal.apiFetch("/api/probes/scheduled-health-checks");
+      if (resp && resp.ok) this.hcSwitch = await resp.json();
+    },
+
+    async openAddModal() {
+      // Load secret refs *before* opening the modal so the <select>'s
+      // <option> list is already populated when Alpine renders it.  This
+      // avoids the browser resetting an unmatched value to "" and silently
+      // wiping form.password_secret_ref via two-way binding.
+      this.editId = null;
+      this.resetForm();
+      await this.loadSecretRefs();
+      this.showAdd = true;
+    },
+
+    async editProbe(p) {
+      this.editId = p.probe_id;
+      // Refresh secret refs first; the modal's <select> needs them present
+      // before the form value binds, otherwise the select snaps back to the
+      // first option and silently overwrites the saved ref on next save.
+      await this.loadSecretRefs();
+      this.form = {
+        hostname: p.hostname,
+        name: p.name || "",
+        user: p.config?.user || "",
+        region: p.region,
+        dc_name: p.dc_name,
+        probe_type: p.probe_type,
+        instance_name: p.config?.instance_name || "",
+        key_only: p.config?.key_only || false,
+        password_secret_ref: p.config?.password_secret_ref || "",
+        key_secret_ref: p.config?.key_secret_ref || "",
+      };
+      this.showAdd = true;
+    },
+
+    async save() {
+      const { instance_name, user, key_only, password_secret_ref, key_secret_ref, ...baseForm } = this.form;
+      const body = { ...baseForm };
+      body.name = body.name || "";
+
+      // Merge editable config fields into existing config to preserve
+      // health-check state (health, health_checked_at, etc.).
+      const existingProbe = this.editId ? this.probes.find(p => p.probe_id === this.editId) : null;
+      const cfg = Object.assign({}, existingProbe?.config || {});
+      if (user) {
+        cfg.user = user;
+      } else {
+        delete cfg.user;
+      }
+      if (key_only) {
+        cfg.key_only = true;
+        // key_only means "no secret" — ambient key auth only. Clear both refs.
+        delete cfg.password_secret_ref;
+        delete cfg.key_secret_ref;
+      } else if (key_secret_ref) {
+        // An SSH key secret authenticates via key only — mutually exclusive
+        // with a password ref and with key_only.
+        cfg.key_secret_ref = key_secret_ref;
+        delete cfg.key_only;
+        delete cfg.password_secret_ref;
+      } else {
+        delete cfg.key_only;
+        delete cfg.key_secret_ref;
+        // Only persist a non-empty ref; empty string ⇒ fall back to global.
+        if (password_secret_ref) {
+          cfg.password_secret_ref = password_secret_ref;
+        } else {
+          delete cfg.password_secret_ref;
+        }
+      }
+      if (this.form.probe_type === "infoblox" && instance_name) {
+        cfg.instance_name = instance_name;
+      } else if (this.form.probe_type !== "infoblox") {
+        delete cfg.instance_name;
+      }
+      body.config = cfg;
+
+      const url = this.editId ? `/api/probes/${this.editId}` : "/api/probes";
+      const method = this.editId ? "PATCH" : "POST";
+      const resp = await Portal.apiFetch(url, {
+        method,
+        body: JSON.stringify(body),
+      });
+      if (resp && resp.ok) {
+        Portal.toast(this.editId ? "Probe updated" : "Probe registered", "success");
+        this.showAdd = false;
+        this.editId = null;
+        this.resetForm();
+        await this.load();
+      } else {
+        Portal.toast("Failed to save probe", "error");
+      }
+    },
+
+    async deleteProbe(id) {
+      const probe = this.probes.find(p => p.probe_id === id);
+      const label = probe ? (probe.name || probe.hostname) : id;
+      const ok = await Portal.confirmDialog(
+        `Permanently delete probe <strong>${label}</strong>?`,
+        { title: 'Delete Probe', confirmText: 'Delete Probe' }
+      );
+      if (!ok) return;
+      const resp = await Portal.apiFetch(`/api/probes/${id}`, { method: "DELETE" });
+      if (resp && resp.ok) {
+        Portal.toast("Probe deleted", "success");
+        await this.load();
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

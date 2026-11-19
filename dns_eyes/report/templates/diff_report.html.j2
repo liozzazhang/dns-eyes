@@ -1,0 +1,61 @@
+{% extends "base.html.j2" %}
+
+{% block title %}Diff {{ diff.old_run_id }} → {{ diff.new_run_id }} — dns-eyes{% endblock %}
+
+{% block nav %}
+  <a href="index.html">← Portal</a>
+  <span class="meta">Diff: {{ diff.old_run_id }} → {{ diff.new_run_id }}</span>
+{% endblock %}
+
+{% block content %}
+<h1>Run Comparison</h1>
+
+<div class="summary-grid">
+  <div class="stat-card">
+    <div class="value"><span class="badge badge-{{ diff.old_status }}">{{ diff.old_status }}</span></div>
+    <div class="label">{{ diff.old_run_id }} (old)</div>
+  </div>
+  <div class="stat-card">
+    <div class="value" style="font-size:1.5rem">→</div>
+    <div class="label">&nbsp;</div>
+  </div>
+  <div class="stat-card">
+    <div class="value"><span class="badge badge-{{ diff.new_status }}">{{ diff.new_status }}</span></div>
+    <div class="label">{{ diff.new_run_id }} (new)</div>
+  </div>
+</div>
+
+<div class="summary-grid">
+  <div class="stat-card"><div class="value">{{ changed | length }}</div><div class="label">Changed</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--green)">{{ diff.fixes | length }}</div><div class="label">Fixes</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--red)">{{ diff.regressions | length }}</div><div class="label">Regressions</div></div>
+</div>
+
+{% if not changed %}
+<div class="card"><p>No changes detected between these two runs.</p></div>
+{% else %}
+<div class="card">
+  <div class="card-header"><h2>Changed Features</h2></div>
+  <table>
+    <thead><tr><th>DC</th><th>Role</th><th>Feature</th><th>Old</th><th>New</th><th>Subchecks Δ</th></tr></thead>
+    <tbody>
+    {% for f in changed %}
+    <tr>
+      <td>{{ f.dc }}</td>
+      <td>{{ f.role }}</td>
+      <td><strong>{{ f.feature_id }}</strong></td>
+      <td>{% if f.old_status %}<span class="badge badge-{{ f.old_status }}">{{ f.old_status }}</span>{% else %}(new){% endif %}</td>
+      <td>{% if f.new_status %}<span class="badge badge-{{ f.new_status }}">{{ f.new_status }}</span>{% else %}(removed){% endif %}</td>
+      <td>
+        {% for s in f.subchecks_added %}<span style="color:var(--green)">+ {{ s }}</span><br>{% endfor %}
+        {% for s in f.subchecks_removed %}<span style="color:var(--red)">- {{ s }}</span><br>{% endfor %}
+        {% for s in f.subchecks_changed %}<span style="color:var(--amber)">~ {{ s }}</span><br>{% endfor %}
+        {% if not f.subchecks_added and not f.subchecks_removed and not f.subchecks_changed %}—{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

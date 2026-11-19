@@ -1,0 +1,538 @@
+{% extends "base.html" %}
+{% block title %}Configuration{% endblock %}
+{% block topbar_title %}Configuration Files{% endblock %}
+
+{% block head %}
+<style>
+  .cfg-tabs { display: flex; gap: 0; border-bottom: 2px solid var(--border); margin-bottom: 20px; }
+  .cfg-tab {
+    padding: 10px 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -2px; color: var(--text-muted);
+    transition: all 0.15s; background: none; border-top: none; border-left: none; border-right: none;
+  }
+  .cfg-tab:hover { color: var(--text); }
+  .cfg-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .cfg-file-path { font-size: 0.78rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; margin-bottom: 8px; }
+  .cfg-editor {
+    width: 100%; min-height: 500px; padding: 14px 16px;
+    background: #0d1117; color: #c9d1d9; border: 1px solid var(--border);
+    border-radius: var(--radius); font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 0.82rem; line-height: 1.6; resize: vertical; tab-size: 2;
+  }
+  .cfg-editor:focus { outline: none; border-color: var(--accent); }
+  .cfg-actions { display: flex; gap: 10px; margin-top: 12px; align-items: center; }
+  .cfg-status { font-size: 0.82rem; color: var(--text-muted); }
+  .cfg-status.missing { color: var(--warn); }
+  .cfg-validation-error {
+    margin-top: 8px; padding: 10px 14px; background: rgba(248,81,73,0.1);
+    border: 1px solid var(--fail); border-radius: var(--radius); color: var(--fail);
+    font-size: 0.82rem; font-family: 'JetBrains Mono', monospace; white-space: pre-wrap;
+  }
+  .cfg-change-summary { display: flex; gap: 8px; margin: 8px 0 10px; }
+  .cfg-change-chip {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+  }
+  .cfg-change-chip.warn {
+    color: #d29922;
+    border-color: rgba(210, 153, 34, 0.35);
+    background: rgba(210, 153, 34, 0.08);
+  }
+  .cfg-diff-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 10px;
+  }
+  .cfg-diff-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+    font-size: 0.78rem;
+    font-weight: 700;
+    gap: 8px;
+  }
+  .cfg-diff-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 8px;
+    background: var(--bg-card);
+  }
+  .cfg-diff-pane {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .cfg-diff-pane h5 {
+    margin: 0;
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .cfg-diff-pane h5.db {
+    color: #f85149;
+    background: rgba(248, 81, 73, 0.08);
+  }
+  .cfg-diff-pane h5.file {
+    color: #3fb950;
+    background: rgba(63, 185, 80, 0.10);
+  }
+  .cfg-diff-pane pre {
+    margin: 0;
+    padding: 8px;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg-deep);
+    color: var(--text);
+  }
+
+  /* DB Export tab */
+  .dbx-section { margin-bottom: 24px; }
+  .dbx-section h4 { font-size: 0.88rem; font-weight: 700; margin: 0 0 6px; color: var(--text); }
+  .dbx-hint { font-size: 0.78rem; color: var(--text-dim); margin-bottom: 10px; }
+  .dbx-actions { display: flex; gap: 10px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  .dbx-count { font-size: 0.78rem; color: var(--text-dim); margin-top: 6px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="configEditor()" x-init="load()">
+  <template x-if="loading">
+    <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+  </template>
+
+  <template x-if="!loading">
+    <div>
+      <!-- Tabs -->
+      <div class="cfg-tabs">
+        <template x-for="(f, idx) in files" :key="f.name">
+          <button class="cfg-tab" :class="activeTab === idx ? 'active' : ''"
+            @click="activeTab = idx; dbExport.loaded = false" x-text="f.name"></button>
+        </template>
+        <button class="cfg-tab" :class="activeTab === 'dbexport' ? 'active' : ''"
+          @click="activeTab = 'dbexport'; loadDbExport()">DB → Files</button>
+      </div>
+
+      <!-- Active file editor -->
+      <template x-for="(f, idx) in files" :key="f.name">
+        <div x-show="activeTab === idx">
+          <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;">
+            <div class="cfg-file-path" style="flex:1; margin-bottom:0;">
+              <span x-text="f.path"></span>
+              <span class="cfg-status" :class="f.exists ? '' : 'missing'"
+                x-text="f.exists ? '' : ' (file not found)'"></span>
+            </div>
+            <div class="cfg-mode-toggle">
+              <button class="cfg-mode-btn" :class="!preview[f.name] ? 'active' : ''"
+                @click="preview[f.name] = false">Edit</button>
+              <button class="cfg-mode-btn" :class="preview[f.name] ? 'active' : ''"
+                @click="preview[f.name] = true">Preview</button>
+            </div>
+          </div>
+          <template x-if="!preview[f.name]">
+            <textarea class="cfg-editor" x-model="f.content"
+              @input="f._dirty = true" spellcheck="false"></textarea>
+          </template>
+          <template x-if="preview[f.name]">
+            <pre class="yaml-preview" x-html="Portal.yamlHighlight(f.content)"></pre>
+          </template>
+          <template x-if="f._error">
+            <div class="cfg-validation-error" x-text="f._error"></div>
+          </template>
+          <div class="cfg-actions">
+            <button class="btn btn-primary" :disabled="!f._dirty || saving"
+              @click="saveFile(idx)">
+              <span x-text="saving ? 'Saving…' : 'Save & Apply'"></span>
+            </button>
+            <button class="btn" :disabled="saving"
+              @click="applyFromDisk()">
+              Apply from Disk
+            </button>
+            <button class="btn" :disabled="!f._dirty"
+              @click="revertFile(idx)">Revert</button>
+            <span x-show="f._saved" style="color:var(--ok); font-size:0.82rem;">Saved &amp; reconciled</span>
+          </div>
+        </div>
+      </template>
+
+        <!-- DB → Files tab -->
+      <div x-show="activeTab === 'dbexport'">
+        <div class="dbx-section">
+          <h4>Check Templates</h4>
+          <div class="dbx-hint">
+            All check templates currently stored in the portal DB, exported as YAML.
+            Copy sections you need into <code>verify.yaml</code>, or use
+            <em>Write to verify.yaml</em> to merge automatically.
+          </div>
+          <template x-if="dbExport.loadingExport">
+            <div style="color:var(--text-dim); font-size:0.82rem; padding:10px 0;">Loading…</div>
+          </template>
+          <template x-if="!dbExport.loadingExport && dbExport.loaded">
+            <div>
+              <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+                <span style="font-size:0.78rem; color:var(--text-dim);">DB-exported YAML</span>
+                <div class="cfg-mode-toggle" style="margin-left:auto;">
+                  <button class="cfg-mode-btn" :class="!dbExport.preview ? 'active' : ''"
+                    @click="dbExport.preview = false">Edit</button>
+                  <button class="cfg-mode-btn" :class="dbExport.preview ? 'active' : ''"
+                    @click="dbExport.preview = true">Preview</button>
+                </div>
+              </div>
+              <template x-if="!dbExport.preview">
+                <textarea class="cfg-editor" style="min-height:420px;" :value="dbExport.content"
+                  @input="dbExport.content = $event.target.value" spellcheck="false"></textarea>
+              </template>
+              <template x-if="dbExport.preview">
+                <pre class="yaml-preview" style="min-height:420px;"
+                  x-html="Portal.yamlHighlight(dbExport.content)"></pre>
+              </template>
+              <div class="dbx-count" x-text="dbExport.count + ' template(s) exported'"></div>
+              <div class="dbx-actions">
+                <button class="btn" @click="dbExportDownload()">⬇ Download YAML</button>
+                <button class="btn" @click="dbExportCopy()">⧉ Copy to Clipboard</button>
+                <button class="btn btn-primary" :disabled="saving" @click="dbExportWriteToFile()">
+                  <span x-text="saving ? 'Writing…' : '↩ Merge into verify.yaml'"></span>
+                </button>
+                <button class="btn" @click="loadDbExport()">↺ Refresh</button>
+              </div>
+              <template x-if="dbExport._writeStatus">
+                <div :style="dbExport._writeOk ? 'color:var(--ok)' : 'color:var(--fail)'"
+                  style="font-size:0.82rem; margin-top:8px;" x-text="dbExport._writeStatus"></div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script>
+function configEditor() {
+  return {
+    loading: true,
+    saving: false,
+    files: [],
+    _originals: {},
+    activeTab: 0,
+    preview: {},
+    dbExport: {
+      loaded: false,
+      loadingExport: false,
+      content: '',
+      count: 0,
+      preview: false,
+      _writeStatus: '',
+      _writeOk: false,
+    },
+
+    async load() {
+      if (!await Portal.requireModule("config")) return;
+      this.loading = true;
+      const resp = await Portal.apiFetch("/api/config");
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.files = data.map(f => ({ ...f, _dirty: false, _error: null, _saved: false }));
+        this._originals = {};
+        for (const f of this.files) {
+          this._originals[f.name] = f.content;
+          this.preview[f.name] = false;
+        }
+      }
+      this.loading = false;
+    },
+
+    async saveFile(idx) {
+      const f = this.files[idx];
+      f._error = null;
+      f._saved = false;
+      this.saving = true;
+      const resp = await Portal.apiFetch("/api/config/" + encodeURIComponent(f.name), {
+        method: "PUT",
+        body: JSON.stringify({ content: f.content }),
+      });
+      this.saving = false;
+      if (resp && resp.ok) {
+        f._dirty = false;
+        f._saved = true;
+        f.exists = true;
+        this._originals[f.name] = f.content;
+        const ok = await this.runReconcile();
+        if (ok) {
+          Portal.toast(f.name + " saved & reconciled", "success");
+        } else {
+          Portal.toast(f.name + " saved (reconcile failed)", "warning");
+        }
+        setTimeout(() => { f._saved = false; }, 3000);
+      } else {
+        const err = await resp.json().catch(() => ({}));
+        f._error = err.detail || "Save failed";
+        Portal.toast("Save failed: " + (err.detail || "unknown error"), "error");
+      }
+    },
+
+    async applyFromDisk() {
+      this.saving = true;
+      const preview = await this.runReconcile({ dryRun: true });
+      if (!preview.ok) {
+        this.saving = false;
+        Portal.toast("Reconcile preview failed", "error");
+        return;
+      }
+      const proceed = await this.confirmReconcilePreview(preview.counts || {});
+      if (!proceed) {
+        this.saving = false;
+        Portal.toast("Reconcile cancelled", "warning");
+        return;
+      }
+      const ok = await this.runReconcile();
+      this.saving = false;
+      if (ok) {
+        Portal.toast("Reconciled from disk", "success");
+      } else {
+        Portal.toast("Reconcile failed", "error");
+      }
+    },
+
+    async runReconcile(opts = {}) {
+      const dryRun = !!opts.dryRun;
+      const url = dryRun ? "/api/config/reseed?dry_run=true" : "/api/config/reseed";
+      const reseedResp = await Portal.apiFetch(url, { method: "POST" });
+      if (!(reseedResp && reseedResp.ok)) return dryRun ? { ok: false, counts: {} } : false;
+      const payload = await reseedResp.json().catch(() => ({}));
+      const counts = payload && payload.counts ? payload.counts : {};
+      if (dryRun) return { ok: true, counts };
+      const dbAheadTotal = Number(counts.db_ahead_total || 0);
+      if (dbAheadTotal > 0) {
+        const items = Array.isArray(counts.db_ahead_items) ? counts.db_ahead_items : [];
+        const truncated = Number(counts.db_ahead_truncated || 0);
+        const lines = items.slice(0, 20).map((x, i) =>
+          `${i + 1}. ${x.path}\n   DB: ${x.db}\n   FILE: ${x.file}`
+        );
+        if (truncated > 0) {
+          lines.push(`... and ${truncated} more item(s).`);
+        }
+        console.warn("[dns-eyes] DB-leading changes overwritten by reconcile", items);
+        window.alert(
+          `Reconcile applied. ${dbAheadTotal} DB-leading item(s) were overwritten by file source.\n\n` +
+          lines.join("\n")
+        );
+        Portal.toast(`Reconciled (${dbAheadTotal} DB-leading overwritten)`, "warning");
+      }
+      return true;
+    },
+
+    _esc(s) {
+      return String(s || "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    },
+
+    _renderPreviewCards(items) {
+      if (!items || items.length === 0) {
+        return `<div style="font-size:0.82rem;color:var(--text-muted);padding:8px 0;">No DB-leading differences detected. This reconcile is safe.</div>`;
+      }
+      return items.map(it => `
+        <div class="cfg-diff-card">
+          <div class="cfg-diff-head">
+            <span>${this._esc(it.path)}</span>
+            <span class="cfg-change-chip warn">overwrite</span>
+          </div>
+          <div class="cfg-diff-body">
+            <div class="cfg-diff-pane">
+              <h5 class="db">- DB (current)</h5>
+              <pre>${this._esc(it.db)}</pre>
+            </div>
+            <div class="cfg-diff-pane">
+              <h5 class="file">+ FILE (source)</h5>
+              <pre>${this._esc(it.file)}</pre>
+            </div>
+          </div>
+        </div>
+      `).join("");
+    },
+
+    async confirmReconcilePreview(counts) {
+      const items = Array.isArray(counts.db_ahead_items) ? counts.db_ahead_items : [];
+      const total = Number(counts.db_ahead_total || 0);
+      const truncated = Number(counts.db_ahead_truncated || 0);
+      const shown = items.slice(0, 40);
+      return new Promise(resolve => {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:20px;";
+        const panel = document.createElement("div");
+        panel.style.cssText = "width:min(1120px,97vw);max-height:92vh;overflow:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:20px;";
+        panel.innerHTML = `
+          <h3 style="margin-bottom:8px;">Apply from Disk (Preview)</h3>
+          <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:10px;">
+            This will reconcile DB state to file source. Review DB-leading items that will be overwritten.
+          </p>
+          <div class="cfg-change-summary">
+            <span class="cfg-change-chip">Templates sync: ${Number(counts.templates_synced || 0)}</span>
+            <span class="cfg-change-chip">DCs sync: ${Number(counts.dcs_synced || 0)}</span>
+            <span class="cfg-change-chip warn">DB-leading overwrite: ${total}</span>
+          </div>
+          <div>
+            ${this._renderPreviewCards(shown)}
+            ${truncated > 0 ? `<div style="font-size:0.8rem;color:var(--text-dim);padding-top:6px;">... and ${truncated} more item(s)</div>` : ""}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+            <button class="btn btn-sm" data-act="cancel" style="color:var(--text-dim);">Cancel</button>
+            <button class="btn btn-sm btn-primary" data-act="apply">Apply Changes</button>
+          </div>
+        `;
+        const done = (ok) => { overlay.remove(); resolve(ok); };
+        overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
+        panel.querySelector('[data-act="cancel"]').addEventListener("click", () => done(false));
+        panel.querySelector('[data-act="apply"]').addEventListener("click", () => done(true));
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+      });
+    },
+
+    revertFile(idx) {
+      const f = this.files[idx];
+      f.content = this._originals[f.name] || "";
+      f._dirty = false;
+      f._error = null;
+    },
+
+    async loadDbExport() {
+      const dbx = this.dbExport;
+      dbx.loadingExport = true;
+      dbx._writeStatus = '';
+      try {
+        const resp = await Portal.apiFetch("/api/config/db-export");
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          dbx.content = data.content || '';
+          dbx.count = data.count || 0;
+          dbx.loaded = true;
+        } else {
+          Portal.toast("Failed to load DB export", "error");
+        }
+      } catch (e) {
+        Portal.toast("DB export error: " + e, "error");
+      }
+      dbx.loadingExport = false;
+    },
+
+    dbExportDownload() {
+      const blob = new Blob([this.dbExport.content], { type: "text/yaml" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "check-templates-export.yaml";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    },
+
+    async dbExportCopy() {
+      try {
+        await navigator.clipboard.writeText(this.dbExport.content);
+        Portal.toast("Copied to clipboard", "success");
+      } catch (e) {
+        Portal.toast("Copy failed — try selecting and copying manually", "warning");
+      }
+    },
+
+    async dbExportWriteToFile() {
+      const dbx = this.dbExport;
+      if (!dbx.content.trim()) {
+        Portal.toast("Nothing to write", "warning");
+        return;
+      }
+      // Find the verify.yaml file object
+      const vf = this.files.find(f => f.name === "verify.yaml");
+      if (!vf) {
+        Portal.toast("verify.yaml not found in config files", "error");
+        return;
+      }
+
+      // Merge: read current verify.yaml, inject/replace the `templates:` block.
+      let baseContent = vf.content || '';
+      const exportBlock = dbx.content;
+
+      // Strip the header comment lines from the export
+      const yamlLines = exportBlock.split('\n').filter(l => !l.startsWith('#'));
+      const cleanExport = yamlLines.join('\n').trim();
+
+      // Replace existing templates: block if present, otherwise append.
+      let newContent;
+      const tplMatch = baseContent.match(/^(templates\s*:[\s\S]*?)(?=^\S|\Z)/m);
+      if (tplMatch) {
+        newContent = baseContent.replace(/^templates\s*:[\s\S]*?(?=^\S|$)/m, cleanExport + '\n\n');
+      } else {
+        newContent = baseContent.trimEnd() + '\n\n' + cleanExport + '\n';
+      }
+
+      const proceed = await new Promise(resolve => {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;padding:20px;";
+        const panel = document.createElement("div");
+        panel.style.cssText = "width:min(640px,95vw);background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:24px;";
+        panel.innerHTML = `
+          <h3 style="margin:0 0 10px;">Merge templates into verify.yaml?</h3>
+          <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:16px;">
+            This will add or replace the <code>templates:</code> block in <strong>verify.yaml</strong>
+            with the ${dbx.count} template(s) from the DB export.
+            The rest of the file is preserved.
+          </p>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button class="btn btn-sm" data-act="cancel">Cancel</button>
+            <button class="btn btn-sm btn-primary" data-act="apply">Merge &amp; Save</button>
+          </div>
+        `;
+        const done = ok => { overlay.remove(); resolve(ok); };
+        overlay.addEventListener("click", e => { if (e.target === overlay) done(false); });
+        panel.querySelector('[data-act="cancel"]').addEventListener("click", () => done(false));
+        panel.querySelector('[data-act="apply"]').addEventListener("click", () => done(true));
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+      });
+
+      if (!proceed) return;
+
+      this.saving = true;
+      dbx._writeStatus = '';
+      const resp = await Portal.apiFetch("/api/config/" + encodeURIComponent("verify.yaml"), {
+        method: "PUT",
+        body: JSON.stringify({ content: newContent }),
+      });
+      this.saving = false;
+      if (resp && resp.ok) {
+        // Update in-memory content
+        vf.content = newContent;
+        vf._dirty = false;
+        vf.exists = true;
+        this._originals["verify.yaml"] = newContent;
+        dbx._writeOk = true;
+        dbx._writeStatus = `✓ Merged ${dbx.count} template(s) into verify.yaml`;
+        Portal.toast("Templates merged into verify.yaml", "success");
+        await this.runReconcile();
+      } else {
+        const err = await resp.json().catch(() => ({}));
+        dbx._writeOk = false;
+        dbx._writeStatus = '✗ ' + (err.detail || 'Write failed');
+        Portal.toast("Write failed: " + (err.detail || "unknown"), "error");
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

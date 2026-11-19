@@ -1,0 +1,414 @@
+{% extends "base.html" %}
+{% block title %}Hardware Summary{% endblock %}
+{% block topbar_title %}Hardware Summary{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/grid" class="btn btn-sm">&larr; Grid Overview</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-page-sync', {scope: 'members'})">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Sync
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  /* ── stat cards ──────────────────────────────────────────── */
+  .hw-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .hw-stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    transition: border-color .12s, background .12s;
+  }
+  .hw-stat-card.clickable { cursor: pointer; }
+  .hw-stat-card.clickable:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+  }
+  .hw-stat-card.card-active {
+    border-color: var(--accent);
+    background: rgba(88,166,255,.06);
+  }
+  .hw-stat-num {
+    font-size: 1.8rem;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+    line-height: 1;
+  }
+  .hw-stat-label {
+    font-size: .72rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--text-muted);
+    margin-top: 5px;
+  }
+
+  .hw-group {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); margin-bottom: 12px;
+    overflow: hidden; box-shadow: var(--shadow);
+  }
+  .hw-group-hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; cursor: pointer;
+    transition: background .12s; user-select: none;
+  }
+  .hw-group-hdr:hover { background: var(--bg-hover); }
+  .hw-group-hdr.open { border-bottom: 1px solid var(--border); }
+  .hw-group-left { display: flex; align-items: center; gap: 12px; }
+  .hw-group-name { font-weight: 600; font-size: .92rem; }
+  .hw-group-count {
+    display: inline-block; padding: 2px 10px;
+    background: rgba(88,166,255,.12); color: #58a6ff;
+    border-radius: 10px; font-size: .78rem; font-weight: 600;
+  }
+  .hw-group-meta { font-size: .82rem; color: var(--text-muted); }
+
+  .hw-chevron {
+    transition: transform .15s; color: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .hw-chevron.open { transform: rotate(90deg); }
+
+  .hw-pager {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 20px; border-top: 1px solid var(--border);
+    font-size: .83rem;
+  }
+  .hw-pager-info { color: var(--text-muted); }
+  .hw-filter-bar {
+    display: flex; gap: 10px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridHardware()" @grid-page-sync.window="syncSection($event.detail.scope)">
+
+  <div class="snapshot-bar" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted);">
+      <span>Viewing snapshot</span>
+      <span class="snap-id" x-text="selectedSnapshotId || 'latest'"></span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="color:var(--text-muted); font-size:.82rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="changeSnapshot()" style="min-width:280px; max-width:380px;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  <div class="hw-stat-grid">
+    <div class="hw-stat-card clickable"
+         :class="filterStatus === '' && !filterSite && !filterPlatform && !search ? 'card-active' : ''"
+         @click="filterStatus=''; filterSite=''; filterPlatform=''; search=''; applyFilters()">
+      <div class="hw-stat-num" x-text="statCounts.total"></div>
+      <div class="hw-stat-label">Members</div>
+    </div>
+    <div class="hw-stat-card">
+      <div class="hw-stat-num" x-text="statCounts.types"></div>
+      <div class="hw-stat-label">HW Types</div>
+    </div>
+    <div class="hw-stat-card clickable"
+         :class="filterStatus === 'healthy' ? 'card-active' : ''"
+         @click="filterStatus = filterStatus === 'healthy' ? '' : 'healthy'; applyFilters()">
+      <div class="hw-stat-num" style="color:#3fb950;" x-text="statCounts.healthy"></div>
+      <div class="hw-stat-label">Healthy</div>
+    </div>
+    <div class="hw-stat-card clickable"
+         :class="filterStatus === 'problem' ? 'card-active' : ''"
+         @click="filterStatus = filterStatus === 'problem' ? '' : 'problem'; applyFilters()">
+      <div class="hw-stat-num" :style="statCounts.problem > 0 ? 'color:#f85149;' : ''" x-text="statCounts.problem"></div>
+      <div class="hw-stat-label">Problem</div>
+    </div>
+    <div class="hw-stat-card clickable"
+         :class="filterStatus === 'virtual' ? 'card-active' : ''"
+         @click="filterStatus = filterStatus === 'virtual' ? '' : 'virtual'; applyFilters()">
+      <div class="hw-stat-num" style="color:#a371f7;" x-text="statCounts.virtual"></div>
+      <div class="hw-stat-label">Virtual</div>
+    </div>
+    <div class="hw-stat-card clickable"
+         :class="filterStatus === 'physical' ? 'card-active' : ''"
+         @click="filterStatus = filterStatus === 'physical' ? '' : 'physical'; applyFilters()">
+      <div class="hw-stat-num" style="color:#58a6ff;" x-text="statCounts.physical"></div>
+      <div class="hw-stat-label">Physical</div>
+    </div>
+  </div>
+
+  <div class="hw-filter-bar">
+    <input type="text" class="input" placeholder="Search hardware / host / IP…"
+      x-model.debounce.300ms="search" @input="applyFilters()" style="max-width:300px;">
+    <select class="input" x-model="filterSite" @change="applyFilters()" style="max-width:180px;">
+      <option value="">All Sites</option>
+      <template x-for="dc in dcOptions" :key="dc">
+        <option :value="dc" x-text="dc"></option>
+      </template>
+    </select>
+    <select class="input" x-model="filterPlatform" @change="applyFilters()" style="max-width:220px;">
+      <option value="">All Platforms</option>
+      <template x-for="platform in platformOptions" :key="platform">
+        <option :value="platform" x-text="platform"></option>
+      </template>
+    </select>
+    <span style="color:var(--text-muted); font-size:.85rem;">
+      <span x-text="visibleMemberCount"></span> / <span x-text="totalMembers"></span> members
+    </span>
+  </div>
+
+  <div x-show="loading" style="padding:32px; text-align:center; color:var(--text-muted);">Loading…</div>
+
+  <template x-for="group in hwGroups" :key="group.hw_type">
+    <div class="hw-group">
+      <div class="hw-group-hdr"
+           :class="expanded === group.hw_type ? 'open' : ''"
+           @click="toggleGroup(group.hw_type)">
+        <div class="hw-group-left">
+          <svg class="hw-chevron" :class="expanded === group.hw_type ? 'open' : ''"
+               width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="9 18 15 12 9 6"/>
+          </svg>
+          <span class="hw-group-name" x-text="group.hw_type"></span>
+          <span class="hw-group-count" x-text="group.total + ' member' + (group.total !== 1 ? 's' : '')"></span>
+        </div>
+        <div class="hw-group-meta" x-text="group.platforms"></div>
+      </div>
+
+      <div x-show="expanded === group.hw_type" x-transition.duration.150ms>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Hostname</th>
+              <th>IPv4</th>
+              <th>Status</th>
+              <th>Services</th>
+              <th>HA</th>
+              <th>Platform</th>
+              <th>Serial Number</th>
+              <th>Site</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="m in pagedMembers(group.hw_type)" :key="m.member_ref">
+              <tr>
+                <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;">
+                  <a href="/portal/grid/members" style="color:var(--accent); text-decoration:none;"
+                     x-text="m.hostname || m.member_ref"></a>
+                </td>
+                <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;" x-text="m.ipv4 || '—'"></td>
+                <td><span class="badge" :class="statusBadge(m.status)" x-text="statusShort(m.status)"></span></td>
+                <td>
+                  <template x-for="s in (m.services || [])" :key="s">
+                    <span class="badge badge-neutral" style="font-size:.68rem; padding:1px 6px; margin-right:2px;" x-text="s"></span>
+                  </template>
+                  <span x-show="!(m.services||[]).length" style="color:var(--text-muted);">—</span>
+                </td>
+                <td style="font-size:.82rem;" :class="haClass(m.ha_status)" x-text="haLabel(m.ha_status)"></td>
+                <td style="font-size:.82rem; color:var(--text-muted);" x-text="m.host_platform || m.platform || '—'"></td>
+                <td style="font-family:'JetBrains Mono',monospace; font-size:.76rem; color:var(--text-muted);" x-text="m.serial_number || '—'"></td>
+                <td style="font-size:.82rem;" x-text="m.dc || '—'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+
+        <div class="hw-pager" x-show="group.total > pageSize">
+          <button class="btn btn-sm" :disabled="groupPage(group.hw_type) === 0" @click="prevGroupPage(group.hw_type)">&larr; Prev</button>
+          <span class="hw-pager-info">
+            <span x-text="groupPage(group.hw_type) * pageSize + 1"></span> –
+            <span x-text="Math.min((groupPage(group.hw_type) + 1) * pageSize, group.total)"></span>
+            of <span x-text="group.total"></span>
+          </span>
+          <button class="btn btn-sm" :disabled="(groupPage(group.hw_type) + 1) * pageSize >= group.total" @click="nextGroupPage(group.hw_type)">Next &rarr;</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <div x-show="!loading && hwGroups.length === 0" class="empty-state">
+    <h3>No hardware data</h3>
+    <p>Run <strong>dns-eyes grid sync</strong> or click Sync on the Grid Overview page.</p>
+  </div>
+
+</div>
+
+<script>
+function gridHardware() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    hwGroups: [],
+    rawGroups: [],
+    totalMembers: 0,
+    visibleMemberCount: 0,
+    expanded: null,
+    loading: true,
+    pageSize: 50,
+    _groupPages: {},
+    search: "",
+    filterSite: "",
+    filterPlatform: "",
+    filterStatus: "",
+    dcOptions: [],
+    platformOptions: [],
+    statCounts: { total: 0, types: 0, healthy: 0, problem: 0, virtual: 0, physical: 0 },
+
+    haLabel(ha) {
+      if (!ha) return '—';
+      const u = ha.toUpperCase();
+      if (u === 'NOT_CONFIGURED') return 'No';
+      if (u === 'ACTIVE') return 'Active';
+      if (u === 'PASSIVE') return 'Passive';
+      return ha;
+    },
+    haClass(ha) {
+      if (!ha) return '';
+      const u = ha.toUpperCase();
+      if (u === 'ACTIVE') return 'stat-value ok';
+      if (u === 'PASSIVE') return 'stat-value warn';
+      return '';
+    },
+
+    statusSeverity(s) {
+      if (!s) return 'ok';
+      const lo = s.toLowerCase();
+      if (lo === 'offline') return 'fail';
+      if (lo === 'running' || lo === 'online') return 'ok';
+      if (lo.includes('failed') || lo.includes('error')) return 'fail';
+      if (lo.includes('warning') || lo.includes('threshold') || lo.includes('synchronization')) return 'warn';
+      const pctMatch = s.match(/(\d+)%/);
+      if (pctMatch) { return parseInt(pctMatch[1], 10) >= 100 ? 'fail' : 'warn'; }
+      return 'warn';
+    },
+    statusBadge(s) { return 'badge-' + this.statusSeverity(s); },
+    statusShort(s) {
+      if (!s) return '—';
+      if (s === 'Running' || s === 'Offline') return s;
+      return s.length > 35 ? s.substring(0, 35) + '…' : s;
+    },
+
+    groupPage(hw) { return this._groupPages[hw] || 0; },
+    prevGroupPage(hw) {
+      this._groupPages[hw] = Math.max(0, (this._groupPages[hw] || 0) - 1);
+    },
+    nextGroupPage(hw) {
+      this._groupPages[hw] = (this._groupPages[hw] || 0) + 1;
+    },
+    pagedMembers(hw) {
+      const all = (this.hwGroups.find(g => g.hw_type === hw)?.members) || [];
+      const p = this._groupPages[hw] || 0;
+      return all.slice(p * this.pageSize, (p + 1) * this.pageSize);
+    },
+
+    toggleGroup(hw) {
+      this.expanded = this.expanded === hw ? null : hw;
+    },
+
+    applyFilters() {
+      const q = this.search.toLowerCase().trim();
+      const site = this.filterSite;
+      const platform = this.filterPlatform;
+      const status = this.filterStatus;
+      this._groupPages = {};
+      this.visibleMemberCount = 0;
+
+      this.hwGroups = this.rawGroups
+        .map((group) => {
+          const members = (group.members || []).filter((m) => {
+            const plat = (m.host_platform || m.platform || "").trim();
+            const hw = (m.hw_type || "").toLowerCase();
+            const platLo = plat.toLowerCase();
+            const matchQ = !q
+              || group.hw_type.toLowerCase().includes(q)
+              || (m.hostname || "").toLowerCase().includes(q)
+              || (m.member_ref || "").toLowerCase().includes(q)
+              || (m.ipv4 || "").includes(q)
+              || platLo.includes(q)
+              || (m.dc || "").toLowerCase().includes(q);
+            const matchSite = !site || m.dc === site;
+            const matchPlatform = !platform || plat === platform;
+            const sev = this.statusSeverity(m.status);
+            const matchStatus = !status
+              || (status === 'healthy' && sev === 'ok')
+              || (status === 'problem' && sev !== 'ok')
+              || (status === 'virtual' && (platLo.includes('vnios') || platLo.includes('vflex') || hw.includes('vnios')))
+              || (status === 'physical' && !(platLo.includes('vnios') || platLo.includes('vflex') || hw.includes('vnios')));
+            return matchQ && matchSite && matchPlatform && matchStatus;
+          });
+          if (!members.length) return null;
+          this.visibleMemberCount += members.length;
+          return {
+            hw_type: group.hw_type,
+            members,
+            total: members.length,
+            platforms: [...new Set(members.map(m => (m.host_platform || m.platform || "").trim()).filter(Boolean))].join(", ") || "—",
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.total - a.total);
+
+      if (this.expanded && !this.hwGroups.find(g => g.hw_type === this.expanded)) {
+        this.expanded = null;
+      }
+      if (!this.expanded && this.hwGroups.length === 1) {
+        this.expanded = this.hwGroups[0].hw_type;
+      }
+    },
+
+    async init() {
+      // Read URL params for deep-link pre-filtering from Grid overview
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('hw_type'))   this.search         = params.get('hw_type');
+      if (params.get('site'))      this.filterSite     = params.get('site');
+      if (params.get('platform'))  this.filterPlatform = params.get('platform');
+      await this.initSnapshotPicker();
+      await this.load();
+    },
+
+    async load() {
+      this.loading = true;
+      this.expanded = null;
+      this._groupPages = {};
+      const members = await Portal.fetchAllGridMembers(this.selectedSnapshotId);
+      this.totalMembers = members.length;
+      this.dcOptions = [...new Set(members.map(m => m.dc).filter(Boolean))].sort();
+      this.platformOptions = [...new Set(members.map(m => (m.host_platform || m.platform || "").trim()).filter(Boolean))].sort();
+
+      const groups = {};
+      for (const m of members) {
+        const hw = m.hw_type || 'Unknown';
+        if (!groups[hw]) groups[hw] = { hw_type: hw, members: [] };
+        groups[hw].members.push(m);
+      }
+
+      this.rawGroups = Object.values(groups)
+        .map(g => ({
+          hw_type: g.hw_type,
+          members: g.members.sort((a, b) => (a.hostname || '').localeCompare(b.hostname || '')),
+        }))
+        .sort((a, b) => b.members.length - a.members.length);
+
+      // compute stat card counts from full member list
+      let healthy = 0, problem = 0, virtual = 0, physical = 0;
+      for (const m of members) {
+        const sev = this.statusSeverity(m.status);
+        if (sev === 'ok') healthy++; else problem++;
+        const hw = (m.hw_type || '').toLowerCase();
+        const plat = (m.host_platform || m.platform || '').toLowerCase();
+        if (plat.includes('vnios') || plat.includes('vflex') || hw.includes('vnios')) virtual++;
+        else physical++;
+      }
+      this.statCounts = { total: members.length, types: this.rawGroups.length, healthy, problem, virtual, physical };
+
+      this.applyFilters();
+      this.loading = false;
+    },
+  };
+}
+</script>
+{% endblock %}

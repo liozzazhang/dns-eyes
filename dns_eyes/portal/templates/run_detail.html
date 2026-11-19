@@ -1,0 +1,1128 @@
+{% extends "base.html" %}
+{% block title %}Run Detail{% endblock %}
+{% block topbar_title %}Run Detail{% endblock %}
+
+{% block head %}
+<style>
+  .feature-row td { font-size: 0.82rem; }
+  .feature-id { font-family: 'JetBrains Mono', monospace; font-weight: 500; }
+  .btn-retry-item {
+    padding: 2px 7px; font-size: 0.72rem; border-radius: 4px; line-height: 1.4;
+    background: transparent; border: 1px solid var(--border);
+    color: var(--text-muted); cursor: pointer; white-space: nowrap;
+  }
+  .btn-retry-item:hover:not(:disabled) { background: var(--bg-surface); color: var(--text-primary); }
+  .btn-retry-item:disabled { opacity: 0.45; cursor: not-allowed; }
+  .subcheck-list { margin: 4px 0 0; padding: 0; list-style: none; }
+  .subcheck-list li {
+    padding: 3px 0 3px 16px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    border-left: 2px solid var(--border);
+    margin-bottom: 2px;
+  }
+  .subcheck-list li.sub-fail {
+    border-left-color: var(--danger); color: var(--danger);
+    background: rgba(248,81,73,.06); border-radius: 0 4px 4px 0;
+    padding-top: 5px; padding-bottom: 5px;
+  }
+  .subcheck-list li.sub-ok { border-left-color: var(--success); }
+  .dns-fail-keyword {
+    display: inline-block; padding: 1px 5px; border-radius: 3px;
+    background: rgba(248,81,73,.18); color: #f85149;
+    font-weight: 700; font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem; letter-spacing: 0.3px;
+  }
+  .latency-pill {
+    display: inline-block; padding: 1px 6px; border-radius: 4px;
+    font-size: 0.7rem; font-weight: 600;
+    font-family: 'JetBrains Mono', monospace;
+    margin-left: 6px; white-space: nowrap;
+  }
+  .latency-good { background: rgba(34,197,94,.15); color: #22c55e; }
+  .latency-warn { background: rgba(245,158,11,.15); color: #f59e0b; }
+  .latency-slow { background: rgba(239,68,68,.15); color: #ef4444; }
+  .subchecks-toggle {
+    font-size: 0.72rem;
+    color: var(--text-dim);
+    cursor: pointer;
+    user-select: none;
+    margin-top: 4px;
+  }
+  .subchecks-toggle:hover { color: var(--text-muted); }
+  .feat-status-label {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .feat-status-label.pass { background: var(--ok-bg); color: var(--ok); }
+  .feat-status-label.fail { background: var(--fail-bg); color: var(--fail); }
+  .report-link-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+    padding: 10px 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .report-link-bar .label { font-size: 0.82rem; color: var(--text-muted); }
+  .probe-tag { display: inline-block; padding: 2px 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; font-size: 0.75rem; font-family: 'JetBrains Mono', monospace; color: var(--text-muted); }
+
+  /* ── Retry run modal ────────────────────────────────────────────────── */
+  .vc-modal-backdrop {
+    position:fixed; inset:0; z-index:2000; background:rgba(0,0,0,.55);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .vc-modal {
+    background:var(--bg-card); color:var(--text); border:1px solid var(--border);
+    border-radius:12px; display:flex; flex-direction:column; max-height:92vh; overflow:auto;
+  }
+  .vc-modal-header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:16px 20px; border-bottom:1px solid var(--border);
+  }
+  .vc-modal-header h3 { margin:0; font-size:1rem; }
+  .vc-modal-close {
+    background:none; border:none; color:var(--text-muted); font-size:1.2rem;
+    cursor:pointer; padding:0 4px; line-height:1;
+  }
+  .vc-modal-close:hover { color:var(--text); }
+  .vc-modal-body { padding:20px; flex:1; overflow:auto; }
+  .vc-modal-footer {
+    display:flex; gap:10px; justify-content:flex-end;
+    padding:14px 20px; border-top:1px solid var(--border);
+  }
+  .vc-btn {
+    padding:7px 16px; border-radius:8px; font-size:0.85rem; font-weight:600;
+    cursor:pointer; border:1px solid var(--border); background:var(--bg-surface);
+    color:var(--text-muted); transition:all .15s;
+  }
+  .vc-btn:hover { border-color:var(--accent); color:var(--accent); }
+  .vc-btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .vc-btn.primary:hover { filter:brightness(1.1); }
+  .rp-form { display:flex; flex-direction:column; gap:14px; }
+  .rp-field { display:flex; flex-direction:column; gap:6px; }
+  .rp-field label { font-size:0.78rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.4px; }
+  .rp-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .rp-chip {
+    padding:4px 12px; border-radius:999px; font-size:0.78rem; font-weight:600;
+    border:1px solid var(--border); cursor:pointer; transition:all .15s;
+    background:var(--bg-surface); color:var(--text-muted);
+  }
+  .rp-chip:hover { border-color:var(--accent); color:var(--accent); }
+  .rp-chip.active { background:var(--accent-dim,rgba(56,139,253,.12)); color:var(--accent); border-color:var(--accent); }
+  .rp-input {
+    width:100%; padding:7px 12px; border-radius:8px; font-size:0.85rem;
+    border:1px solid var(--border); background:var(--bg-deep); color:var(--text);
+    font-family:'JetBrains Mono',monospace;
+  }
+  .rp-input:focus { outline:none; border-color:var(--accent); }
+  .rp-hint { font-size:0.74rem; color:var(--text-dim); margin-top:2px; }
+  .rp-divider { border:none; border-top:1px solid var(--border); margin:0; }
+
+  /* Run params banner */
+  .rp-banner {
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    padding: 12px 16px; margin-bottom: 20px;
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  .rp-banner-title {
+    font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.5px; color: var(--text-dim); margin-right: 4px;
+  }
+  .rp-banner-group { display: flex; align-items: center; gap: 5px; }
+  .rp-banner-label { font-size: 0.72rem; color: var(--text-dim); font-weight: 600; text-transform: uppercase; }
+  .rp-banner-chip {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 0.75rem; font-weight: 600;
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--accent-dim, rgba(56,139,253,.12)); color: var(--accent); border: 1px solid var(--accent);
+  }
+  .rp-banner-sep { width: 1px; height: 20px; background: var(--border); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="runDetail('{{ run_id }}')">
+  <template x-if="loading">
+    <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+  </template>
+
+  <template x-if="!loading && !run">
+    <div class="empty-state">
+      <h3>Run not found</h3>
+      <p><a href="/portal/runs">Back to runs</a></p>
+    </div>
+  </template>
+
+  <template x-if="!loading && run">
+    <div>
+      <!-- Header -->
+      <div style="display:flex; align-items:center; gap:16px; margin-bottom:24px; flex-wrap:wrap;">
+        <a href="/portal/runs" class="btn btn-sm">&larr; Back</a>
+        <span class="badge" :class="run.status === 'success' ? 'badge-ok' : 'badge-fail'" x-text="run.status" style="font-size:0.88rem;"></span>
+        <span style="font-family:'JetBrains Mono',monospace; color:var(--text-muted); font-size:0.88rem;" x-text="run.run_id"></span>
+        <template x-if="runSource">
+          <span class="src-badge" style="font-size:0.72rem;"
+            :class="{'manual': runSource === 'manual', 'scheduler': runSource === 'scheduler', 'retry': runSource === 'retry' || runSource === 'retry_failed'}"
+            x-text="(runSource === 'retry' || runSource === 'retry_failed') ? 'RETRY' : runSource === 'manual' ? 'MANUAL' : runSource === 'scheduler' ? 'SCHED' : runSource">
+          </span>
+        </template>
+        <template x-if="Portal.canManageJobs() && (run.dc_filter || Object.keys(run.dcs || {}).length === 1)">
+          <button class="btn btn-sm" :disabled="retryModal.submitting" @click="openRetryModal(run.status !== 'success')"
+            style="margin-left:auto;"
+            x-text="retryModal.submitting ? '⏳ Retrying…' : '↺ Retry'">
+          </button>
+        </template>
+      </div>
+
+      <!-- In-progress item-retry banner -->
+      <template x-if="activeItemRetries.length > 0">
+        <div style="margin-bottom:16px; padding:10px 16px; background:rgba(147,112,219,.1); border:1px solid rgba(147,112,219,.3); border-radius:8px; display:flex; align-items:center; gap:10px;">
+          <span class="spin-sm" style="flex-shrink:0;"></span>
+          <div>
+            <span style="font-size:0.82rem; font-weight:600; color:#b09af0;">Item retry in progress</span>
+            <div style="margin-top:3px; display:flex; flex-wrap:wrap; gap:6px;">
+              <template x-for="item in activeItemRetries" :key="item.key">
+                <span style="font-size:0.72rem; font-family:'JetBrains Mono',monospace; background:rgba(147,112,219,.15); color:#b09af0; padding:2px 7px; border-radius:4px; border:1px solid rgba(147,112,219,.3);">
+                  <span x-text="item.dc.toUpperCase() + ' / ' + item.role + ' / ' + item.feature_id"></span>
+                </span>
+              </template>
+            </div>
+          </div>
+          <span style="margin-left:auto; font-size:0.72rem; color:var(--text-dim);">auto-refreshing…</span>
+        </div>
+      </template>
+
+      <!-- HTML report link -->
+      <template x-if="matchedReport">
+        <div class="report-link-bar">
+          <span class="label">HTML Report:</span>
+          <a class="btn btn-sm"
+             :href="'/portal/report/' + encodeURIComponent(matchedReport.filename) + (reportCacheBust ? '?_t=' + reportCacheBust : '')"
+             x-text="matchedReport.dc_name.toUpperCase()" style="font-size:0.78rem;"></a>
+          <template x-if="!matchedReportExact">
+            <span style="font-size:0.72rem; color:var(--text-muted); margin-left:6px;"
+                  :title="'Report timestamp: ' + matchedReport.timestamp + ' — closest available, may not correspond exactly to this run'">
+              ≈ closest available
+            </span>
+          </template>
+        </div>
+      </template>
+
+      <!-- Run Parameters banner (only when parameterized) -->
+      <template x-if="runParams">
+        <div class="rp-banner">
+          <span class="rp-banner-title">Run Parameters</span>
+          <template x-if="runParams.target_filter">
+            <div class="rp-banner-group">
+              <span class="rp-banner-label">Targets:</span>
+              <template x-for="t in runParams.target_filter" :key="t">
+                <span class="rp-banner-chip" x-text="t"></span>
+              </template>
+            </div>
+          </template>
+          <template x-if="runParams.target_filter && (runParams.roles || runParams.instance || runParams.probe_region)">
+            <span class="rp-banner-sep"></span>
+          </template>
+          <template x-if="runParams.roles">
+            <div class="rp-banner-group">
+              <span class="rp-banner-label">Roles:</span>
+              <template x-for="r in runParams.roles" :key="r">
+                <span class="rp-banner-chip" x-text="r.toUpperCase()"></span>
+              </template>
+            </div>
+          </template>
+          <template x-if="runParams.roles && (runParams.instance || runParams.probe_region)">
+            <span class="rp-banner-sep"></span>
+          </template>
+          <template x-if="runParams.instance">
+            <div class="rp-banner-group">
+              <span class="rp-banner-label">Instance:</span>
+              <span class="rp-banner-chip" x-text="runParams.instance"></span>
+            </div>
+          </template>
+          <template x-if="runParams.instance && runParams.probe_region">
+            <span class="rp-banner-sep"></span>
+          </template>
+          <template x-if="runParams.probe_region">
+            <div class="rp-banner-group">
+              <span class="rp-banner-label">Probes:</span>
+              <span class="rp-banner-chip" x-text="runParams.probe_region"></span>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <!-- Metadata -->
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-label">DC Filter</div>
+          <div class="stat-value" style="font-size:1.3rem;" x-text="(run.dc_filter || 'all').toUpperCase()"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Started</div>
+          <div style="font-size:0.95rem;" x-text="Portal.formatDate(run.started_at)"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Duration</div>
+          <div style="font-size:0.95rem; font-family:'JetBrains Mono',monospace;" x-text="durationStr"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Probes Used</div>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
+            <template x-for="p in probesUsed" :key="p">
+              <span class="probe-tag" x-text="p"></span>
+            </template>
+            <template x-if="probesUsed.length === 0">
+              <span style="font-size:0.85rem; color:var(--text-dim);">—</span>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- DC results -->
+      <template x-for="(dcData, dcName) in run.dcs" :key="dcName">
+        <div class="card" style="margin-bottom:20px;">
+          <div class="card-header">
+            <span x-text="dcName.toUpperCase()" style="font-size:1.05rem;"></span>
+            <span class="badge" :class="dcData.status === 'success' ? 'badge-ok' : 'badge-fail'" x-text="dcData.status || 'unknown'"></span>
+          </div>
+          <div class="card-body" style="padding:0;">
+            <template x-if="dcData.roles && Object.keys(dcData.roles).length > 0">
+              <div>
+                <template x-for="(roleData, roleName) in dcData.roles" :key="roleName">
+                  <div style="border-bottom:1px solid var(--border);">
+                    <div style="padding:10px 16px; background:var(--bg-surface); font-weight:600; font-size:0.88rem; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span x-text="roleName.toUpperCase()"></span>
+                      <span class="badge badge-neutral" style="font-size:0.72rem;" x-text="Object.keys(roleData.features || {}).length + ' features'"></span>
+                      <span class="badge" style="font-size:0.72rem;"
+                        :class="roleData.status === 'success' ? 'badge-ok' : 'badge-fail'"
+                        x-text="roleData.status"></span>
+                      <!-- Anycast summary extracted from subcheck names -->
+                      <template x-if="roleAnycasts(roleData).length > 0">
+                        <span style="display:flex;align-items:center;gap:4px;margin-left:4px;">
+                          <span style="font-size:0.68rem;font-weight:400;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.4px;">anycast</span>
+                          <template x-for="ac in roleAnycasts(roleData)" :key="ac">
+                            <span style="font-size:0.7rem;font-weight:500;font-family:'JetBrains Mono',monospace;
+                              padding:1px 6px;border-radius:3px;background:var(--bg-card);border:1px solid var(--border);color:var(--text-muted);"
+                              x-text="ac"></span>
+                          </template>
+                        </span>
+                      </template>
+                    </div>
+                    <table class="data-table" x-show="roleData.features && Object.keys(roleData.features).length > 0">
+                      <thead><tr><th style="width:40px;"></th><th>Feature</th><th>Status</th><th>Description</th><th style="width:72px;"></th></tr></thead>
+                      <tbody>
+                        <template x-for="(feat, featId) in (roleData.features || {})" :key="featId">
+                          <tr class="feature-row">
+                            <td><span class="check-badge" :class="feat.status === 'success' ? 'pass' : 'fail'"></span></td>
+                            <td>
+                              <span class="feature-id" x-text="featId"></span>
+                              <template x-if="feat.subchecks && feat.subchecks.length > 0">
+                                <div x-data="{ open: feat.status !== 'success' }">
+                                  <div class="subchecks-toggle" @click.prevent.stop="open = !open">
+                                    <span x-text="(open ? '▾' : '▸') + ' ' + feat.subchecks.length + ' subchecks'"></span>
+                                    <template x-if="feat.subchecks.filter(s => s.status !== 'success').length > 0">
+                                      <span style="color:var(--danger);font-weight:700;margin-left:6px;"
+                                        x-text="feat.subchecks.filter(s => s.status !== 'success').length + ' failed'"></span>
+                                    </template>
+                                  </div>
+                                  <ul class="subcheck-list" x-show="open" x-cloak>
+                                    <template x-for="sc in [...feat.subchecks].sort((a,b) => (a.status === 'success' ? 1 : 0) - (b.status === 'success' ? 1 : 0))" :key="sc.name">
+                                      <li :class="sc.status === 'success' ? 'sub-ok' : 'sub-fail'">
+                                        <strong x-text="scDisplayName(sc)"></strong>
+                                        <template x-if="sc.latency_ms != null">
+                                          <span class="latency-pill"
+                                            :class="sc.latency_ms <= 100 ? 'latency-good' : sc.latency_ms <= 1000 ? 'latency-warn' : 'latency-slow'"
+                                            x-text="Math.round(sc.latency_ms) + 'ms'"></span>
+                                        </template>
+                                        <template x-if="sc.status !== 'success'">
+                                          <span class="dns-fail-keyword" x-text="_extractFailKeyword(sc.detail)" style="margin-left:6px;"></span>
+                                        </template>
+                                        <template x-if="sc.detail">
+                                          <details style="margin-top:2px;">
+                                            <summary style="font-size:0.72rem;color:var(--text-dim);cursor:pointer;">show detail</summary>
+                                            <pre style="margin:4px 0 0;padding:8px;background:var(--bg-deep);border-radius:4px;font-size:0.72rem;white-space:pre-wrap;word-break:break-all;max-height:12rem;overflow-y:auto;"
+                                              x-html="_highlightFailKeywords(sc.detail)"></pre>
+                                          </details>
+                                        </template>
+                                      </li>
+                                    </template>
+                                  </ul>
+                                </div>
+                              </template>
+                            </td>
+                            <td>
+                              <span class="feat-status-label" :class="feat.status === 'success' ? 'pass' : 'fail'"
+                                x-text="feat.status === 'success' ? 'PASS' : 'FAIL'"></span>
+                            </td>
+                            <td x-text="feat.message || ''" style="color:var(--text-muted); font-size:0.8rem; max-width:500px; white-space:normal; word-break:break-word;"></td>
+                            <td style="text-align:center;">
+                              <template x-if="feat.status !== 'success' && Portal.canManageJobs()">
+                                <button class="btn-retry-item"
+                                  :disabled="(itemRetry[dcName+'::'+roleName+'::'+featId]||{}).status==='running'"
+                                  @click.stop="retryItemFeature(dcName, roleName, featId)"
+                                  title="Re-run this check and merge result into this run">
+                                  <template x-if="(itemRetry[dcName+'::'+roleName+'::'+featId]||{}).status==='running'">
+                                    <span class="spin-sm"></span>
+                                  </template>
+                                  <template x-if="(itemRetry[dcName+'::'+roleName+'::'+featId]||{}).status!=='running'">
+                                    <span>↺ Retry</span>
+                                  </template>
+                                </button>
+                              </template>
+                            </td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                </template>
+              </div>
+            </template>
+
+            <template x-if="(!dcData.roles || Object.keys(dcData.roles).length === 0) && dcData.checks && dcData.checks.length > 0">
+              <table class="data-table">
+                <thead><tr><th></th><th>Check</th><th>Target</th><th>Detail</th></tr></thead>
+                <tbody>
+                  <template x-for="chk in dcData.checks" :key="chk.name + (chk.target || '')">
+                    <tr>
+                      <td><span class="check-badge" :class="chk.status === 'pass' ? 'pass' : chk.status === 'skip' ? 'skip' : 'fail'"></span></td>
+                      <td x-text="chk.name" style="font-weight:500;"></td>
+                      <td x-text="chk.target ? probeDisplayName(chk.target) : '—'" style="font-family:'JetBrains Mono',monospace; font-size:0.82rem;"></td>
+                      <td x-text="chk.detail || ''" style="color:var(--text-muted); font-size:0.82rem; max-width:400px;"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </template>
+
+            <template x-if="(!dcData.roles || Object.keys(dcData.roles).length === 0) && (!dcData.checks || dcData.checks.length === 0)">
+              <div style="padding:20px; color:var(--text-muted); font-size:0.9rem;">
+                <pre style="margin-top:8px; padding:12px; background:var(--bg-deep); border-radius:var(--radius); font-size:0.82rem; overflow-x:auto; color:var(--text-muted);" x-text="JSON.stringify(dcData, null, 2)"></pre>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- Preflight results -->
+      <template x-if="run.preflight && Object.keys(run.preflight).length > 0">
+        <div class="card" x-data="{ pfOpen: false }">
+          <div class="card-header" style="cursor:pointer;" @click="pfOpen = !pfOpen">
+            <span>Preflight Results</span>
+            <span style="font-size:0.78rem; color:var(--text-dim);" x-text="pfOpen ? '▾' : '▸'"></span>
+          </div>
+          <div class="card-body" x-show="pfOpen" x-cloak style="padding:12px 16px;">
+            <template x-for="(rows, kind) in run.preflight" :key="kind">
+              <div style="margin-bottom:12px;">
+                <div style="font-weight:600; font-size:0.82rem; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px;" x-text="kind"></div>
+                <template x-for="row in rows" :key="row.target">
+                  <div style="font-size:0.78rem; font-family:'JetBrains Mono',monospace; padding:2px 0;">
+                    <span :style="row.ok ? 'color:var(--ok)' : 'color:var(--fail)'" x-text="row.ok ? '✓' : '✗'"></span>
+                    <span x-text="probeDisplayName(row.target)" style="margin-left:4px;"></span>
+                    <span x-text="row.detail ? ' — ' + row.detail : ''" style="color:var(--text-dim);"></span>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- Retry History (only when item retries have been performed) -->
+      <template x-if="(run.metadata?.retry_events?.length || 0) > 0">
+        <div class="card">
+          <div class="card-header" style="cursor:pointer;" @click="showRetryHistory = !showRetryHistory">
+            <span>Retry History</span>
+            <span class="badge badge-neutral" x-text="run.metadata.retry_events.length + ' item' + (run.metadata.retry_events.length === 1 ? '' : 's')"></span>
+            <span style="font-size:0.78rem; color:var(--text-dim); margin-left:auto;" x-text="showRetryHistory ? '▾' : '▸'"></span>
+          </div>
+          <div x-show="showRetryHistory" style="display:none;">
+            <template x-for="ev in [...run.metadata.retry_events].reverse()" :key="ev.event_id">
+              <div x-data="{ open: false }" style="border-bottom:1px solid var(--border);">
+                <!-- Summary row -->
+                <div style="display:grid; grid-template-columns:160px 1fr auto auto auto; gap:8px; align-items:center; padding:9px 16px; font-size:0.8rem; cursor:pointer;" @click="open = !open">
+                  <span style="color:var(--text-dim); font-size:0.75rem; white-space:nowrap;" x-text="new Date(ev.timestamp).toLocaleString()"></span>
+                  <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                    <span style="font-family:'JetBrains Mono',monospace; font-size:0.78rem; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" x-text="ev.feature_id"></span>
+                    <span style="font-size:0.72rem; color:var(--text-dim);">·</span>
+                    <span style="font-size:0.72rem; color:var(--text-dim);" x-text="ev.dc.toUpperCase() + ' / ' + ev.role"></span>
+                  </div>
+                  <span class="feat-status-label" :class="ev.previous_status === 'success' ? 'pass' : 'fail'"
+                    x-text="ev.previous_status === 'success' ? 'PASS' : 'FAIL'"></span>
+                  <span style="font-size:0.8rem; color:var(--text-dim);">→</span>
+                  <span class="feat-status-label" :class="ev.new_status === 'success' ? 'pass' : 'fail'"
+                    x-text="ev.new_status === 'success' ? 'PASS' : 'FAIL'"></span>
+                </div>
+                <!-- Expandable before/after detail -->
+                <div x-show="open" style="display:none; padding:0 16px 14px;">
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+
+                  <!-- ── Before ── -->
+                  <div>
+                    <div style="font-size:0.7rem; font-weight:700; text-transform:uppercase; color:var(--text-dim); letter-spacing:0.4px; margin-bottom:8px;">Before</div>
+                    <template x-if="ev.previous_feature">
+                      <div>
+                        <!-- status badge -->
+                        <div style="margin-bottom:6px;">
+                          <span class="feat-status-label"
+                            :class="ev.previous_feature.status === 'success' ? 'pass' : 'fail'"
+                            x-text="ev.previous_feature.status === 'success' ? 'PASS' : 'FAIL'">
+                          </span>
+                        </div>
+                        <!-- message (always show when present) -->
+                        <template x-if="ev.previous_feature.message">
+                          <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:6px; font-style:italic;"
+                            x-text="ev.previous_feature.message"></div>
+                        </template>
+                        <!-- subchecks list -->
+                        <template x-if="ev.previous_feature.subchecks && ev.previous_feature.subchecks.length > 0">
+                          <ul class="subcheck-list">
+                            <template x-for="sc in [...ev.previous_feature.subchecks].sort((a,b) => (a.status==='success'?1:0)-(b.status==='success'?1:0))" :key="sc.name">
+                              <li :class="sc.status === 'success' ? 'sub-ok' : 'sub-fail'">
+                                <strong x-text="sc.name"></strong>
+                                <template x-if="sc.status !== 'success'">
+                                  <span class="dns-fail-keyword" x-text="_extractFailKeyword(sc.detail)" style="margin-left:6px;"></span>
+                                </template>
+                                <template x-if="sc.detail">
+                                  <details style="margin-top:2px;">
+                                    <summary style="font-size:0.7rem; color:var(--text-dim); cursor:pointer;">detail</summary>
+                                    <pre style="margin:4px 0 0; padding:6px; background:var(--bg-deep); border-radius:4px; font-size:0.7rem; white-space:pre-wrap; word-break:break-all; max-height:8rem; overflow-y:auto;"
+                                      x-html="_highlightFailKeywords(sc.detail)"></pre>
+                                  </details>
+                                </template>
+                              </li>
+                            </template>
+                          </ul>
+                        </template>
+                        <template x-if="!ev.previous_feature.subchecks || ev.previous_feature.subchecks.length === 0">
+                          <span style="font-size:0.72rem; color:var(--text-dim);">No subchecks recorded</span>
+                        </template>
+                      </div>
+                    </template>
+                    <template x-if="!ev.previous_feature">
+                      <div style="font-size:0.75rem; color:var(--text-dim); font-style:italic;">
+                        Not recorded
+                        <span style="display:block; margin-top:3px; font-size:0.7rem; opacity:0.75;">(retry was run before detail tracking was enabled)</span>
+                      </div>
+                    </template>
+                  </div>
+
+                  <!-- ── After ── -->
+                  <div>
+                    <div style="font-size:0.7rem; font-weight:700; text-transform:uppercase; color:var(--text-dim); letter-spacing:0.4px; margin-bottom:8px;">After</div>
+                    <template x-if="ev.new_feature">
+                      <div>
+                        <!-- status badge -->
+                        <div style="margin-bottom:6px;">
+                          <span class="feat-status-label"
+                            :class="ev.new_feature.status === 'success' ? 'pass' : 'fail'"
+                            x-text="ev.new_feature.status === 'success' ? 'PASS' : 'FAIL'">
+                          </span>
+                        </div>
+                        <!-- message -->
+                        <template x-if="ev.new_feature.message">
+                          <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:6px; font-style:italic;"
+                            x-text="ev.new_feature.message"></div>
+                        </template>
+                        <!-- subchecks list -->
+                        <template x-if="ev.new_feature.subchecks && ev.new_feature.subchecks.length > 0">
+                          <ul class="subcheck-list">
+                            <template x-for="sc in [...ev.new_feature.subchecks].sort((a,b) => (a.status==='success'?1:0)-(b.status==='success'?1:0))" :key="sc.name">
+                              <li :class="sc.status === 'success' ? 'sub-ok' : 'sub-fail'">
+                                <strong x-text="sc.name"></strong>
+                                <template x-if="sc.status !== 'success'">
+                                  <span class="dns-fail-keyword" x-text="_extractFailKeyword(sc.detail)" style="margin-left:6px;"></span>
+                                </template>
+                                <template x-if="sc.detail">
+                                  <details style="margin-top:2px;">
+                                    <summary style="font-size:0.7rem; color:var(--text-dim); cursor:pointer;">detail</summary>
+                                    <pre style="margin:4px 0 0; padding:6px; background:var(--bg-deep); border-radius:4px; font-size:0.7rem; white-space:pre-wrap; word-break:break-all; max-height:8rem; overflow-y:auto;"
+                                      x-html="_highlightFailKeywords(sc.detail)"></pre>
+                                  </details>
+                                </template>
+                              </li>
+                            </template>
+                          </ul>
+                        </template>
+                        <template x-if="!ev.new_feature.subchecks || ev.new_feature.subchecks.length === 0">
+                          <span style="font-size:0.72rem; color:var(--text-dim);">No subchecks recorded</span>
+                        </template>
+                      </div>
+                    </template>
+                    <template x-if="!ev.new_feature">
+                      <div style="font-size:0.75rem; color:var(--text-dim); font-style:italic;">Not recorded</div>
+                    </template>
+                  </div>
+
+                  </div><!-- /grid -->
+              </div><!-- /expandable -->
+            </template><!-- /ev loop -->
+          </div><!-- /history body -->
+        </div><!-- /history card -->
+      </template><!-- /retry history -->
+
+      <!-- Raw metadata (collapsed) -->
+      <template x-if="run.metadata && Object.keys(run.metadata).length > 0">
+        <div class="card" x-data="{ mdOpen: false }">
+          <div class="card-header" style="cursor:pointer;" @click="mdOpen = !mdOpen">
+            <span>Metadata</span>
+            <span style="font-size:0.78rem; color:var(--text-dim);" x-text="mdOpen ? '▾' : '▸'"></span>
+          </div>
+          <div class="card-body" x-show="mdOpen" x-cloak>
+            <pre style="font-size:0.82rem; color:var(--text-muted); overflow-x:auto;" x-text="JSON.stringify(run.metadata, null, 2)"></pre>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+
+  <!-- ── Retry run modal ──────────────────────────────────────────────── -->
+  <template x-if="retryModal.open">
+    <div class="vc-modal-backdrop" @click.self="retryModal.open = false">
+      <div class="vc-modal" style="width:520px;" @keydown.escape.window="retryModal.open = false">
+        <div class="vc-modal-header">
+          <h3>
+            <span x-text="retryModal.failedFeatures.length > 0 ? 'Retry Failed — ' : 'Retry Run — '"></span>
+            <span x-text="retryModal.dc.toUpperCase()"></span>
+          </h3>
+          <button class="vc-modal-close" @click="retryModal.open = false">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <template x-if="retryModal.loading">
+            <div style="text-align:center; padding:20px 0; color:var(--text-muted);">Loading DC config…</div>
+          </template>
+          <template x-if="!retryModal.loading">
+            <div class="rp-form">
+              <div class="rp-field">
+                <label>Target Filter</label>
+                <div class="rp-chips">
+                  <span class="rp-chip" :class="{ active: retryModal.targets.includes('probe') }"
+                    @click="toggleChip(retryModal.targets, 'probe')">Probe</span>
+                  <span class="rp-chip" :class="{ active: retryModal.targets.includes('infoblox') }"
+                    @click="toggleChip(retryModal.targets, 'infoblox')">Infoblox</span>
+                </div>
+                <div class="rp-hint">Which check categories to run. Default: both.</div>
+              </div>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Roles</label>
+                <div class="rp-chips">
+                  <template x-for="r in retryModal.availableRoles" :key="r">
+                    <span class="rp-chip" :class="{ active: retryModal.roles.includes(r) }"
+                      @click="toggleChip(retryModal.roles, r)" x-text="r.toUpperCase()"></span>
+                  </template>
+                  <template x-if="retryModal.availableRoles.length === 0">
+                    <span style="font-size:0.78rem; color:var(--text-dim);">— all roles —</span>
+                  </template>
+                </div>
+                <div class="rp-hint">Select roles to include. Default: all roles.</div>
+              </div>
+              <hr class="rp-divider">
+              <!-- Feature filter — visible only when retry-failed pre-populated it -->
+              <template x-if="retryModal.failedFeatures.length > 0">
+                <div class="rp-field">
+                  <label>Failed Features <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--danger);">(retry only these)</span></label>
+                  <div class="rp-chips">
+                    <template x-for="f in retryModal.failedFeatures" :key="f">
+                      <span class="rp-chip"
+                        :class="{ active: retryModal.features.includes(f) }"
+                        @click="toggleChip(retryModal.features, f)"
+                        x-text="f"></span>
+                    </template>
+                  </div>
+                  <div class="rp-hint">Deselect to skip a feature. All selected = retry all failed.</div>
+                </div>
+              </template>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Instance Filter</label>
+                <input class="rp-input" type="text" placeholder="e.g. NS101 (leave empty for all)"
+                  x-model="retryModal.instance">
+                <div class="rp-hint">Run only for a specific Infoblox instance name.</div>
+              </div>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Probe Region</label>
+                <div class="rp-chips">
+                  <template x-for="pr in retryModal.availableProbes" :key="pr">
+                    <span class="rp-chip" :class="{ active: retryModal.probeRegions.includes(pr) }"
+                      @click="toggleChip(retryModal.probeRegions, pr)" x-text="pr"></span>
+                  </template>
+                  <template x-if="retryModal.availableProbes.length === 0">
+                    <span style="font-size:0.78rem; color:var(--text-dim);">— DC default —</span>
+                  </template>
+                </div>
+                <div class="rp-hint">Override probe regions. Default: DC config setting.</div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-btn" @click="retryModal.open = false">Cancel</button>
+          <button class="vc-btn primary" :disabled="retryModal.loading || retryModal.submitting"
+            @click="submitRetry()">
+            <span x-text="retryModal.submitting ? 'Queuing…' : '↺ Retry'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script>
+const _DNS_FAIL_KEYWORDS = [
+  "SERVFAIL", "NXDOMAIN", "REFUSED", "TIMEOUT", "NOTIMP", "FORMERR",
+  "timed out", "connection refused", "no servers could be reached",
+  "network unreachable", "host unreachable",
+];
+const _DNS_FAIL_RE = new RegExp(
+  "(" + _DNS_FAIL_KEYWORDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join("|") + ")",
+  "gi",
+);
+
+function _extractFailKeyword(detail) {
+  if (!detail) return "FAIL";
+  const m = detail.match(/status:\s*(SERVFAIL|NXDOMAIN|REFUSED|NOTIMP|FORMERR)/i);
+  if (m) return m[1].toUpperCase();
+  if (/timed?\s*out/i.test(detail)) return "TIMEOUT";
+  if (/connection refused/i.test(detail)) return "REFUSED";
+  if (/no servers could be reached/i.test(detail)) return "NO RESPONSE";
+  return "FAIL";
+}
+
+function _highlightFailKeywords(text) {
+  if (!text) return "";
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped.replace(_DNS_FAIL_RE,
+    '<span style="background:rgba(248,81,73,.22);color:#f85149;font-weight:700;padding:0 2px;border-radius:2px;">$1</span>');
+}
+
+function runDetail(runId) {
+  return {
+    loading: true,
+    run: null,
+    matchedReport: null,
+    matchedReportExact: true,
+    reportCacheBust: '',
+    // hostname → display name map, populated from /api/probes at load time
+    probeNameMap: {},
+    retryModal: {
+      open: false,
+      dc: '',
+      targets: ['probe', 'infoblox'],
+      roles: [],
+      availableRoles: [],
+      features: [],        // empty = all features; populated for retry-failed
+      failedFeatures: [],  // read-only list shown in the modal
+      instance: '',
+      probeRegions: [],
+      availableProbes: [],
+      loading: false,
+      submitting: false,
+    },
+    itemRetry: {},        // key: "dc::role::featId" → {status:'idle'|'running'|'done'|'error'}
+    showRetryHistory: true,
+    _pollTimer: null,
+
+    get runParams() {
+      const md = (this.run && this.run.metadata) || {};
+      return md.run_params || null;
+    },
+
+    get runSource() {
+      const md = (this.run && this.run.metadata) || {};
+      return md.source || null;
+    },
+
+    get durationStr() {
+      if (!this.run || !this.run.started_at) return '—';
+      const start = new Date(this.run.started_at);
+      const end = this.run.finished_at ? new Date(this.run.finished_at) : new Date();
+      const sec = Math.round((end - start) / 1000);
+      if (sec < 60) return sec + 's';
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return m + 'm ' + s + 's';
+    },
+
+    // Extract unique anycast VIPs (@x.x.x.x or @ipv6) from role data.
+    // Prefer the stored anycast_vips list (populated by runner since this fix),
+    // which only contains role-level VIPs and excludes per-instance addresses.
+    // Fall back to parsing probe subcheck names for older run records.
+    roleAnycasts(roleData) {
+      if (Array.isArray(roleData.anycast_vips) && roleData.anycast_vips.length > 0) {
+        return [...roleData.anycast_vips].sort();
+      }
+      // Legacy fallback: scan probe-level subcheck names, but skip
+      // probe_dig_instance_dns_service which uses per-instance IPs not anycast VIPs.
+      const acs = new Set();
+      for (const [featId, feat] of Object.entries(roleData.features || {})) {
+        if (featId === 'probe_dig_instance_dns_service') continue;
+        for (const sc of (feat.subchecks || [])) {
+          const matches = (sc.name || '').matchAll(/@([\d.a-fA-F:]+)/g);
+          for (const m of matches) acs.add('@' + m[1]);
+        }
+      }
+      return [...acs].sort();
+    },
+
+    get probesUsed() {
+      if (!this.run) return [];
+      const probes = new Set();
+
+      // 1. Extract from preflight rows (actual SSH probe connections)
+      const pf = this.run.preflight || {};
+      for (const dcRows of Object.values(pf)) {
+        if (!Array.isArray(dcRows)) continue;
+        for (const row of dcRows) {
+          if (row.kind === 'probe' && row.ok && row.target)
+            probes.add(this.probeDisplayName(row.target));
+        }
+      }
+      if (probes.size) return [...probes].sort();
+
+      // 2. Extract from probe_* feature subchecks (actual run data)
+      const dcs = this.run.dcs || {};
+      for (const dcData of Object.values(dcs)) {
+        for (const [rn, roleData] of Object.entries(dcData.roles || {})) {
+          for (const [fid, feat] of Object.entries(roleData.features || {})) {
+            if (!fid.startsWith('probe_')) continue;
+            for (const sc of (feat.subchecks || [])) {
+              const name = sc.name || '';
+              const host = name.split(' ')[0];
+              if (host) probes.add(this.probeDisplayName(host));
+            }
+          }
+        }
+      }
+      if (probes.size) return [...probes].sort();
+
+      // 3. From run_params.probe_region
+      const params = this.runParams;
+      if (params && params.probe_region) {
+        return params.probe_region.split(',').map(s => s.trim()).filter(Boolean);
+      }
+
+      return [];
+    },
+
+    // ── Lifecycle ─────────────────────────────────────────────────────
+    init() {
+      this.load();
+      // Start a background poll; it becomes active only when item retries
+      // are in progress and stops automatically when they all finish.
+      this._pollTimer = setInterval(() => this._pollIfNeeded(), 4000);
+    },
+
+    destroy() {
+      clearInterval(this._pollTimer);
+    },
+
+    // Items currently being retried server-side (non-stale, < 30 min old).
+    get activeItemRetries() {
+      const ip = this.run?.metadata?.retrying_in_progress || {};
+      const now = Date.now();
+      return Object.entries(ip)
+        .filter(([, v]) => (now - new Date(v.started_at).getTime()) < 1_800_000)
+        .map(([key, v]) => ({ key, ...v }));
+    },
+
+    // Sync the in-memory itemRetry state from the server-side metadata.
+    // Called on every load/poll so navigating away and back restores spinners.
+    _syncInProgressState() {
+      const ip = this.run?.metadata?.retrying_in_progress || {};
+      const now = Date.now();
+      const updated = { ...this.itemRetry };
+      // Mark server-in-progress items as running if not already finished here.
+      for (const [key, item] of Object.entries(ip)) {
+        const age = now - new Date(item.started_at).getTime();
+        if (age < 1_800_000 && updated[key]?.status !== 'done' && updated[key]?.status !== 'error') {
+          updated[key] = { status: 'running' };
+        }
+      }
+      // Items that were running locally but are now gone from server metadata
+      // have completed — update them so the spinner disappears.
+      for (const [key, state] of Object.entries(updated)) {
+        if (state.status === 'running' && !ip[key]) {
+          updated[key] = { status: 'done', result: 'completed' };
+        }
+      }
+      this.itemRetry = updated;
+    },
+
+    async _pollIfNeeded() {
+      if (!this.run || this.activeItemRetries.length === 0) return;
+      const resp = await Portal.apiFetch('/api/runs/' + encodeURIComponent(runId));
+      if (resp && resp.ok) {
+        const fresh = await resp.json();
+        this.run = fresh;
+        this._syncInProgressState();
+      }
+    },
+
+    async load() {
+      this.loading = true;
+      const [runResp, probeResp] = await Promise.all([
+        Portal.apiFetch('/api/runs/' + encodeURIComponent(runId)),
+        Portal.apiFetch('/api/probes'),
+      ]);
+      if (runResp && runResp.ok) this.run = await runResp.json();
+      if (probeResp && probeResp.ok) {
+        const probes = await probeResp.json();
+        this.probeNameMap = {};
+        for (const p of probes) {
+          if (p.name && p.hostname) this.probeNameMap[p.hostname] = p.name;
+        }
+      }
+      if (this.run) {
+        this._syncInProgressState();
+        await this._matchReport();
+      }
+      this.loading = false;
+    },
+
+    // Return the display name for a raw probe hostname/IP.
+    probeDisplayName(host) {
+      return this.probeNameMap[host] || host;
+    },
+
+    // Replace the hostname prefix in a subcheck name with the friendly probe name.
+    scDisplayName(sc) {
+      const raw = sc.name || '';
+      const spaceIdx = raw.indexOf(' ');
+      if (spaceIdx < 0) return this.probeDisplayName(raw);
+      const host = raw.slice(0, spaceIdx);
+      const label = this.probeNameMap[host];
+      return label ? label + raw.slice(spaceIdx) : raw;
+    },
+
+    toggleChip(arr, val) {
+      const idx = arr.indexOf(val);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(val);
+    },
+
+    // ── Item-level retry ──────────────────────────────────────────────
+    async retryItemFeature(dcName, roleName, featId) {
+      if (!Portal.canManageJobs() || !this.run) return;
+      const key = dcName + '::' + roleName + '::' + featId;
+      this.itemRetry = { ...this.itemRetry, [key]: { status: 'running' } };
+      const dismissToast = Portal.syncToast('Retrying ' + featId + '…');
+      try {
+        const resp = await Portal.apiFetch(
+          '/api/runs/' + encodeURIComponent(runId) +
+          '/items/' + encodeURIComponent(dcName) +
+          '/' + encodeURIComponent(roleName) +
+          '/' + encodeURIComponent(featId) + '/retry',
+          { method: 'POST' }
+        );
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          dismissToast();
+          // Patch feature result in-place
+          this.run.dcs[dcName].roles[roleName].features[featId] = data.feature;
+          // Recalculate statuses from updated data
+          this._recomputeStatuses(dcName, roleName);
+          // Append retry event to metadata
+          const meta = this.run.metadata || {};
+          const events = [...(meta.retry_events || []), data.event];
+          this.run.metadata = { ...meta, retry_events: events };
+          this.itemRetry = { ...this.itemRetry, [key]: { status: 'done', result: data.feature.status } };
+          const label = data.feature.status === 'success' ? 'PASS ✓' : 'FAIL ✗';
+          Portal.toast(featId + ' → ' + label, data.feature.status === 'success' ? 'success' : 'error');
+          // Re-resolve report link so clicking it shows the regenerated file,
+          // and bump the cache-bust token so the browser fetches fresh content.
+          this.reportCacheBust = Date.now().toString();
+          await this._matchReport();
+        } else if (resp) {
+          const err = await resp.json().catch(() => ({}));
+          dismissToast();
+          this.itemRetry = { ...this.itemRetry, [key]: { status: 'error', error: err.detail || 'Failed' } };
+          Portal.toast('Retry failed: ' + (err.detail || 'unknown error'), 'error');
+        }
+      } catch (e) {
+        dismissToast();
+        this.itemRetry = { ...this.itemRetry, [key]: { status: 'error', error: String(e) } };
+        Portal.toast('Retry failed: ' + String(e), 'error');
+      }
+    },
+
+    _recomputeStatuses(dcName, roleName) {
+      const dcData = this.run.dcs[dcName];
+      if (!dcData) return;
+      const roleData = dcData.roles[roleName];
+      if (roleData) {
+        roleData.status = Object.values(roleData.features || {}).every(f => f.status === 'success') ? 'success' : 'failure';
+      }
+      dcData.status = Object.values(dcData.roles || {}).every(r => r.status === 'success') ? 'success' : 'failure';
+      this.run.status = Object.values(this.run.dcs || {}).every(d => d.status === 'success') ? 'success' : 'failure';
+    },
+
+    async openRetryModal(failedOnly = false) {
+      if (!Portal.canManageJobs() || !this.run) return;
+      const m = this.retryModal;
+      const dc = this.run.dc_filter || Object.keys(this.run.dcs || {})[0] || '';
+      m.dc = dc;
+      m.loading = true;
+      m.submitting = false;
+      m.availableRoles = [];
+      m.availableProbes = [];
+      m.failedFeatures = [];
+      m.features = [];
+
+      const p = this.runParams || {};
+      m.targets = p.target_filter ? [...p.target_filter] : ['probe', 'infoblox'];
+      m.roles = p.roles ? [...p.roles] : [];
+      m.instance = p.instance || '';
+      m.probeRegions = p.probe_region ? p.probe_region.split(',').map(s => s.trim()).filter(Boolean) : [];
+
+      // Collect failed feature IDs across all roles/DCs for retry-failed mode.
+      if (failedOnly) {
+        const failed = new Set();
+        for (const dcData of Object.values(this.run.dcs || {})) {
+          for (const roleData of Object.values(dcData.roles || {})) {
+            for (const [fid, feat] of Object.entries(roleData.features || {})) {
+              if (feat.status !== 'success') failed.add(fid);
+            }
+          }
+        }
+        m.failedFeatures = [...failed].sort();
+        m.features = [...m.failedFeatures];
+      }
+
+      m.open = true;
+
+      try {
+        const resp = await Portal.apiFetch('/api/dcs/' + encodeURIComponent(dc));
+        if (resp && resp.ok) {
+          const dcData = await resp.json();
+          m.availableRoles = Object.keys(dcData.roles || {});
+          m.availableProbes = dcData.probes || [];
+          if (!p.roles) m.roles = [...m.availableRoles];
+          // Only default-populate probe regions when the run actually used probes.
+          // If the original target_filter was infoblox-only, keep probeRegions empty
+          // so the retry doesn't unexpectedly pull in probe targets.
+          const infobloxOnly = m.targets.length === 1 && m.targets.includes('infoblox');
+          if (!p.probe_region && !infobloxOnly) m.probeRegions = [...m.availableProbes];
+        }
+      } catch (e) { console.error('Failed to load DC config for retry modal', e); }
+      m.loading = false;
+    },
+
+    async submitRetry() {
+      const m = this.retryModal;
+      if (!Portal.canManageJobs() || m.submitting || !this.run) return;
+      m.submitting = true;
+      const body = {};
+      const allTargets = m.targets.length === 2 && m.targets.includes('probe') && m.targets.includes('infoblox');
+      if (!allTargets) body.target_filter = [...m.targets];
+      if (m.availableRoles.length > 0 && m.roles.length < m.availableRoles.length)
+        body.roles = [...m.roles];
+      // Send features filter when in retry-failed mode. When m.features is empty
+      // (all failed features deselected), skip to signal "run all".
+      // When NOT in retry-failed mode, explicitly send empty array to clear any
+      // features that might have been stored from a previous retry-failed run.
+      if (m.failedFeatures.length > 0) {
+        if (m.features.length > 0)
+          body.features = [...m.features];
+        // else: user deselected all → don't send features (run all failed)
+      } else {
+        // Regular retry: send empty array so API clears any previously stored feature filter.
+        body.features = [];
+      }
+      if (m.instance.trim()) body.instance = m.instance.trim();
+      else body.instance = '';
+      if (m.availableProbes.length > 0 && m.probeRegions.length < m.availableProbes.length) {
+        // Don't set probe_region when infoblox-only (probeRegions intentionally empty).
+        const _infobloxOnly = m.targets.length === 1 && m.targets.includes('infoblox');
+        if (!_infobloxOnly && m.probeRegions.length > 0)
+          body.probe_region = m.probeRegions.join(',');
+      }
+      m.open = false;
+      try {
+        const resp = await Portal.apiFetch('/api/runs/' + encodeURIComponent(runId) + '/retry', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          Portal.toast('Retry queued for ' + (data.dc || m.dc || '').toUpperCase(), 'success');
+        } else if (resp) {
+          const err = await resp.json().catch(() => ({}));
+          Portal.toast(err.detail || 'Failed to retry', 'error');
+        }
+      } finally {
+        m.submitting = false;
+      }
+    },
+
+    async _matchReport() {
+      const dcNames = Object.keys(this.run.dcs || {});
+      if (!dcNames.length) return;
+
+      const rResp = await Portal.apiFetch('/api/reports');
+      if (!rResp || !rResp.ok) return;
+      const allReports = await rResp.json();
+
+      const relevant = allReports.filter(r => dcNames.includes(r.dc_name));
+      if (!relevant.length) return;
+
+      // Parse report timestamp to ms. Filename: verify-{dc}-YYYYMMDDTHHmmssZ.html
+      const toMs = ts => {
+        const m = ts.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+        if (!m) return null;
+        return Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]);
+      };
+
+      const runStartMs  = this.run.started_at  ? new Date(this.run.started_at).getTime()  : null;
+      const runEndMs    = this.run.finished_at  ? new Date(this.run.finished_at).getTime() : runStartMs;
+      const refMs = runEndMs || runStartMs;
+      if (!refMs) return;
+
+      // Only consider reports generated AFTER the run started (± 2 min tolerance for clock skew).
+      const epsilon = 2 * 60 * 1000;
+      const candidates = relevant
+        .map(r => ({ ...r, ms: toMs(r.timestamp) }))
+        .filter(r => r.ms !== null && r.ms >= (runStartMs || 0) - epsilon)
+        .sort((a, b) => a.ms - b.ms);  // oldest-first among post-run reports
+
+      if (candidates.length) {
+        // Pick the report closest in time to run completion (within 60 min).
+        let best = null, bestDiff = Infinity;
+        for (const r of candidates) {
+          const diff = Math.abs(r.ms - refMs);
+          if (diff < bestDiff) { bestDiff = diff; best = r; }
+        }
+        if (best && bestDiff < 3600000) {   // 60-minute window
+          this.matchedReport = best;
+          this.matchedReportExact = bestDiff < 600000; // flag: tight match vs. approximate
+          return;
+        }
+      }
+
+      // Fallback: show latest report for this DC (may be from a different run).
+      const latest = relevant
+        .map(r => ({ ...r, ms: toMs(r.timestamp) }))
+        .filter(r => r.ms !== null)
+        .sort((a, b) => b.ms - a.ms)[0];
+      if (latest) {
+        this.matchedReport = latest;
+        this.matchedReportExact = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,283 @@
+{% extends "base.html" %}
+{% block title %}Profile{% endblock %}
+{% block topbar_title %}Personal Profile{% endblock %}
+
+{% block content %}
+<div x-data="profilePage()">
+  <div class="card" x-show="!loggedIn">
+    <div class="card-body" style="color:var(--text-muted);">
+      You are currently browsing as guest. Please <a href="/portal/login" style="color:var(--accent);">login</a> to edit your profile.
+    </div>
+  </div>
+
+	  <div class="card" x-show="loggedIn">
+	    <div class="card-header">Account Details</div>
+	    <div class="card-body" style="display:grid;gap:12px;max-width:560px;">
+      <label class="pc-label">Username</label>
+      <input class="pc-input" type="text" :value="user.username || '—'" disabled>
+
+      <label class="pc-label">Email</label>
+      <input class="pc-input" type="text" :value="user.email || '—'" disabled>
+
+      <label class="pc-label">Role</label>
+      <input class="pc-input" type="text"
+             :value="isSso
+               ? ((perms.roles && perms.roles.length) ? perms.roles.join(', ') : 'No roles matched — contact an administrator')
+               : (user.role || 'viewer')"
+             disabled>
+
+      <template x-if="isSso">
+        <div style="display:contents">
+          <label class="pc-label">SSO Groups</label>
+          <input class="pc-input" type="text"
+                 :value="(perms.sso_groups && perms.sso_groups.length) ? perms.sso_groups.join(', ') : '—'"
+                 disabled>
+        </div>
+      </template>
+
+      <label class="pc-label">Display Name</label>
+      <input class="pc-input" type="text" x-model="form.display_name" maxlength="120" placeholder="Your display name">
+
+      <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+        <button class="btn btn-sm" :disabled="saving" @click="save()">
+          <span x-text="saving ? 'Saving…' : 'Save Profile'"></span>
+        </button>
+        <span x-show="message" style="color:var(--ok);" x-text="message"></span>
+        <span x-show="error" style="color:var(--fail);" x-text="error"></span>
+	      </div>
+	    </div>
+	  </div>
+
+	  <div class="card" x-show="loggedIn" style="margin-top:16px;">
+	    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+	      <span>Personal API Tokens</span>
+	      <button class="btn btn-sm" @click="showTokenForm = !showTokenForm">
+	        <span x-text="showTokenForm ? 'Close' : 'Create Token'"></span>
+	      </button>
+	    </div>
+	    <div class="card-body" style="display:grid;gap:14px;">
+	      <div x-show="newToken" style="display:grid;gap:8px;padding:12px;border:1px solid var(--ok);border-radius:var(--radius);background:rgba(34,197,94,.08);">
+	        <div style="font-weight:600;color:var(--ok);">Token created</div>
+	        <div style="display:flex;gap:8px;align-items:center;">
+	          <input class="pc-input" type="text" :value="newToken" readonly style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace;">
+	          <button class="btn btn-sm" @click="copyToken()">Copy</button>
+	        </div>
+	      </div>
+
+	      <div x-show="showTokenForm" style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,320px) auto;gap:10px;align-items:end;">
+	        <div>
+	          <label class="pc-label">Name</label>
+	          <input class="pc-input" type="text" x-model="tokenForm.name" maxlength="80" placeholder="automation token">
+	        </div>
+	        <div>
+	          <label class="pc-label">Expires At</label>
+	          <input class="pc-input" type="datetime-local" x-model="tokenForm.expires_at">
+	        </div>
+	        <button class="btn btn-sm" :disabled="tokenSaving" @click="createToken()">
+	          <span x-text="tokenSaving ? 'Creating…' : 'Create'"></span>
+	        </button>
+	      </div>
+
+	      <div style="overflow:auto;border:1px solid var(--border);border-radius:var(--radius);">
+	        <table class="data-table">
+	          <thead>
+	            <tr>
+	              <th>Name</th>
+	              <th>Prefix</th>
+	              <th>Expires</th>
+	              <th>Last Used</th>
+	              <th>Status</th>
+	              <th></th>
+	            </tr>
+	          </thead>
+	          <tbody>
+	            <template x-for="t in tokens" :key="t.token_id">
+	              <tr>
+	                <td x-text="t.name"></td>
+	                <td style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace;" x-text="t.token_prefix + '…'"></td>
+	                <td x-text="formatTime(t.expires_at)"></td>
+	                <td x-text="t.last_used_at ? formatTime(t.last_used_at) : '—'"></td>
+	                <td>
+	                  <span class="badge" :class="t.active ? 'badge-ok' : 'badge-neutral'"
+	                        x-text="t.active ? 'ACTIVE' : (t.revoked_at ? 'REVOKED' : 'EXPIRED')"></span>
+	                </td>
+	                <td style="text-align:right;">
+	                  <button class="btn btn-sm btn-danger" x-show="t.active"
+	                          @click="revokeToken(t.token_id)">Revoke</button>
+	                </td>
+	              </tr>
+	            </template>
+	            <tr x-show="tokens.length === 0">
+	              <td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px;">No personal tokens</td>
+	            </tr>
+	          </tbody>
+	        </table>
+	      </div>
+	      <span x-show="tokenError" style="color:var(--fail);" x-text="tokenError"></span>
+	    </div>
+	  </div>
+	</div>
+
+<script>
+function profilePage() {
+  return {
+    loggedIn: false,
+    saving: false,
+	    user: {},
+	    perms: {},
+	    tokens: [],
+	    isSso: false,
+	    form: { display_name: "" },
+	    tokenForm: { name: "", expires_at: "" },
+	    showTokenForm: false,
+	    tokenSaving: false,
+	    newToken: "",
+	    message: "",
+	    error: "",
+	    tokenError: "",
+
+    async init() {
+	      this.loggedIn = Portal.isLoggedIn();
+	      if (!this.loggedIn) return;
+	      this.tokenForm.expires_at = this.defaultExpiry();
+	      await this.loadMe();
+	      await this.loadAccess();
+	      await this.loadTokens();
+	    },
+
+    async loadAccess() {
+      /* SSO accounts carry a placeholder global role ("viewer"); their real
+         access comes from IdP group → role matching. Show that instead of the
+         meaningless placeholder so the page doesn't imply a demotion. */
+      const resp = await Portal.apiFetch("/api/auth/permissions");
+      if (!resp || !resp.ok) return;
+      this.perms = await resp.json();
+      this.isSso = this.perms.auth_source === "sso";
+    },
+
+	    async loadMe() {
+      this.error = "";
+      const resp = await Portal.apiFetch("/api/auth/me");
+      if (!resp || !resp.ok) {
+        this.error = "Failed to load profile.";
+        return;
+      }
+      const data = await resp.json();
+      this.user = data;
+	      this.form.display_name = data.display_name || "";
+	    },
+
+	    defaultExpiry() {
+	      const d = new Date();
+	      d.setDate(d.getDate() + 30);
+	      d.setSeconds(0, 0);
+	      return d.toISOString().slice(0, 16);
+	    },
+
+	    formatTime(value) {
+	      if (!value) return "—";
+	      try { return new Date(value).toLocaleString(); }
+	      catch (_) { return value; }
+	    },
+
+	    async loadTokens() {
+	      this.tokenError = "";
+	      const resp = await Portal.apiFetch("/api/auth/tokens");
+	      if (!resp || !resp.ok) {
+	        this.tokenError = "Failed to load personal tokens.";
+	        return;
+	      }
+	      this.tokens = await resp.json();
+	    },
+
+	    async createToken() {
+	      if (this.tokenSaving) return;
+	      this.tokenSaving = true;
+	      this.tokenError = "";
+	      this.newToken = "";
+	      try {
+	        const localValue = this.tokenForm.expires_at;
+	        const expiresAt = localValue ? new Date(localValue).toISOString() : "";
+	        const resp = await Portal.apiFetch("/api/auth/tokens", {
+	          method: "POST",
+	          body: JSON.stringify({
+	            name: (this.tokenForm.name || "").trim(),
+	            expires_at: expiresAt,
+	          }),
+	        });
+	        if (!resp || !resp.ok) {
+	          const d = await resp.json().catch(() => ({}));
+	          this.tokenError = d.detail || "Failed to create token.";
+	          return;
+	        }
+	        const data = await resp.json();
+	        this.newToken = data.access_token;
+	        this.tokenForm.name = "";
+	        this.tokenForm.expires_at = this.defaultExpiry();
+	        this.showTokenForm = false;
+	        await this.loadTokens();
+	      } finally {
+	        this.tokenSaving = false;
+	      }
+	    },
+
+	    async copyToken() {
+	      if (!this.newToken || !navigator.clipboard) return;
+	      await navigator.clipboard.writeText(this.newToken);
+	    },
+
+	    async revokeToken(tokenId) {
+	      if (!tokenId || !confirm("Revoke this token?")) return;
+	      this.tokenError = "";
+	      const resp = await Portal.apiFetch("/api/auth/tokens/" + encodeURIComponent(tokenId), {
+	        method: "DELETE",
+	      });
+	      if (!resp || !resp.ok) {
+	        const d = await resp.json().catch(() => ({}));
+	        this.tokenError = d.detail || "Failed to revoke token.";
+	        return;
+	      }
+	      await this.loadTokens();
+	    },
+
+	    async save() {
+      if (!this.loggedIn || this.saving) return;
+      this.saving = true;
+      this.message = "";
+      this.error = "";
+      try {
+        const payload = { display_name: (this.form.display_name || "").trim() };
+        const resp = await Portal.apiFetch("/api/auth/me", {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        if (!resp || !resp.ok) {
+          const d = await resp.json().catch(() => ({}));
+          this.error = d.detail || "Failed to save profile.";
+          return;
+        }
+        const data = await resp.json();
+        this.user = data;
+        this.form.display_name = data.display_name || "";
+        this.message = "Profile updated.";
+
+        const info = document.getElementById("user-info");
+        if (info) {
+          const label = this.form.display_name || data.username || data.email || Portal.getRole();
+          const link = document.createElement("a");
+          link.href = "/portal/profile";
+          link.style.color = "var(--text-dim)";
+          link.style.fontSize = "0.82rem";
+          link.style.textDecoration = "none";
+          link.textContent = label;
+          info.innerHTML = "";
+          info.appendChild(link);
+        }
+      } finally {
+        this.saving = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

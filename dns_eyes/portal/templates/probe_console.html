@@ -1,0 +1,605 @@
+{% extends "base.html" %}
+{% block title %}Probe Jobs{% endblock %}
+{% block topbar_title %}Probe Job Console{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm" @click="$dispatch('pc-refresh')" x-data>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Refresh
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .pc-desc { color: var(--text-muted); font-size: 0.85rem; margin-bottom: 20px; line-height: 1.5; }
+  .pc-form { display: grid; grid-template-columns: auto 1fr; gap: 12px 20px; margin-bottom: 24px; padding: 16px 20px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); align-items: start; }
+  .pc-form-row { display: contents; }
+  .pc-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding-top: 4px; }
+  .pc-field { display: flex; flex-direction: column; gap: 4px; }
+  .pc-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+  .pc-role-preset { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px; background: rgba(88,166,255,0.06); border: 1px solid rgba(88,166,255,0.2); margin-bottom: 12px; flex-wrap: wrap; }
+  .pc-role-preset select { font-size: 0.82rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px; color: var(--text); padding: 4px 8px; }
+  .pc-role-tag { font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: rgba(88,166,255,0.15); color: var(--accent); letter-spacing: 0.3px; }
+  .pc-input {
+    padding: 6px 10px; font-size: 0.85rem; background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: 4px; color: var(--text); font-family: 'JetBrains Mono', monospace; width: 100%;
+  }
+  .pc-input:focus { border-color: var(--accent); outline: none; }
+  .pc-btn-run { padding: 6px 16px; font-size: 0.85rem; font-weight: 600; border-radius: 4px; background: var(--accent); color: #fff; border: none; cursor: pointer; white-space: nowrap; }
+  .pc-btn-run:hover { filter: brightness(1.15); }
+  .pc-btn-run:disabled { opacity: 0.4; cursor: not-allowed; }
+  .pc-hint { font-size: 0.72rem; color: var(--text-dim); margin-top: 2px; }
+
+  .pc-region-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pc-region-chip {
+    padding: 4px 12px; font-size: 0.82rem; font-weight: 500; border-radius: 12px; cursor: pointer;
+    background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-muted);
+    transition: all 0.15s; user-select: none;
+  }
+  .pc-region-chip:hover { border-color: var(--accent); color: var(--text); }
+  .pc-region-chip.active { background: rgba(88,166,255,0.12); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+  .pc-probe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .pc-probe-card {
+    padding: 12px 16px; background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .pc-probe-card:hover { border-color: var(--accent); }
+  .pc-probe-card.selected { border-color: var(--accent); background: rgba(88,166,255,0.06); }
+  .pc-probe-check { width: 16px; height: 16px; border-radius: 3px; border: 2px solid var(--border); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+  .pc-probe-card.selected .pc-probe-check { background: var(--accent); border-color: var(--accent); }
+  .pc-probe-card.selected .pc-probe-check::after { content: '✓'; color: #fff; font-size: 0.7rem; font-weight: 700; }
+  .pc-probe-info { flex: 1; }
+  .pc-probe-host { font-weight: 600; font-size: 0.88rem; }
+  .pc-probe-meta { font-size: 0.78rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+
+  .pc-health-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .pc-health-dot.healthy { background: var(--ok); }
+  .pc-health-dot.unhealthy { background: var(--fail); }
+  .pc-health-dot.disabled { background: var(--text-dim); }
+  .pc-health-dot.unknown { background: var(--warn); }
+
+  .pc-results { margin-top: 20px; }
+  .pc-result-card { padding: 14px 18px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; }
+  .pc-result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .pc-result-dc { font-weight: 700; font-size: 0.95rem; }
+  .pc-log-area {
+    background: #0d1117; color: #c9d1d9; font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem; line-height: 1.55; padding: 12px 14px; border-radius: var(--radius);
+    white-space: pre-wrap; word-break: break-all; max-height: 300px; overflow-y: auto;
+  }
+
+  .pc-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 600; }
+  .pc-status .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .pc-status.running .dot { width: 14px; height: 14px; border: 2px solid var(--accent); border-top-color: transparent; animation: pc-spin 0.8s linear infinite; background: none; }
+  .pc-status.running { color: var(--accent); }
+  .pc-status.success .dot { background: var(--ok); }
+  .pc-status.success { color: var(--ok); }
+  .pc-status.failure .dot { background: var(--fail); }
+  .pc-status.failure { color: var(--fail); }
+  .pc-status.idle .dot { background: var(--text-dim); }
+  @keyframes pc-spin { to { transform: rotate(360deg); } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="probeConsole()" @pc-refresh.window="loadProbes()">
+
+  <div class="pc-desc">
+    Run probe-based anycast tests from selected probes.
+    Each probe runs dig queries (hostname.bind, resolver TCP, etc.) to verify DNS services.
+    Optionally specify custom DNS queries to override the default resolver queries from configuration.
+  </div>
+
+  <div class="card" x-show="!canManageJobs" style="margin-bottom:16px;">
+    <div class="card-body" style="color:var(--text-muted);">
+      View-only mode: login as admin/operator to run probe jobs.
+    </div>
+  </div>
+
+  <!-- Configuration form -->
+  <div class="pc-form" x-show="canManageJobs">
+
+    <!-- DC + Role preset -->
+    <div class="pc-form-row">
+      <div class="pc-field">
+        <div class="pc-label">Load from Check Policy <span style="font-weight:400;text-transform:none;letter-spacing:0;">(optional preset)</span></div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select class="pc-input" style="flex:1;" x-model="presetDC" @change="onPresetDCChange()">
+            <option value="">— select DC —</option>
+            <template x-for="dc in dcList" :key="dc.dc_name">
+              <option :value="dc.dc_name" x-text="dc.dc_name"></option>
+            </template>
+          </select>
+          <select class="pc-input" style="flex:0 0 140px;" x-model="presetRole" @change="onPresetRoleChange()"
+            :disabled="!presetDC || loadingDCDetail || presetRoles.length === 0">
+            <option value="" x-text="loadingDCDetail ? '⟳ loading…' : '— role —'"></option>
+            <template x-for="r in presetRoles" :key="r">
+              <option :value="r" x-text="r.toUpperCase()"></option>
+            </template>
+          </select>
+        </div>
+        <div class="pc-hint" x-show="presetDC && presetRole" x-transition>
+          Loaded <span class="pc-role-tag" x-text="presetDC + ' · ' + presetRole.toUpperCase()"></span>
+          — anycast VIPs and probe features populated from role config
+        </div>
+      </div>
+      <div></div><!-- grid spacer -->
+    </div>
+
+    <div class="pc-form-row">
+      <div class="pc-field">
+        <div class="pc-label">Anycast VIPs</div>
+        <input class="pc-input" type="text" x-model="anycast" placeholder="192.0.2.10,192.0.2.10">
+      </div>
+      <div class="pc-field">
+        <div class="pc-label">Custom Queries <span style="font-weight:400; text-transform:none; letter-spacing:0;">(optional — overrides features)</span></div>
+        <input class="pc-input" type="text" x-model="customQueries" placeholder="service.example.com +vc, example.com">
+      </div>
+    </div>
+
+    <div class="pc-form-row" x-show="!customQueries.trim()" x-transition.opacity.duration.150ms>
+      <div class="pc-field">
+        <div class="pc-label">Features</div>
+        <select class="pc-input" x-model="featureMode">
+          <option value="all">All probe features</option>
+          <option value="infoblox">Infoblox features</option>
+          <option value="custom">Custom selection</option>
+        </select>
+      </div>
+      <div class="pc-field" x-show="featureMode === 'custom'" x-transition.opacity.duration.100ms>
+        <div class="pc-label">Feature IDs</div>
+        <input class="pc-input" type="text" x-model="customFeatures"
+          placeholder="probe_dig_hostname_bind,probe_dig_resolver_tcp">
+      </div>
+      <template x-if="featureMode === 'infoblox'">
+        <div class="pc-field">
+          <div class="pc-label">Infoblox Feature IDs</div>
+          <div class="pc-region-chips" style="flex-wrap:wrap;">
+            <template x-for="f in infobloxFeatureList" :key="f">
+              <button class="pc-region-chip" :class="selectedInfFeatures.includes(f) ? 'active' : ''"
+                @click="toggleInfFeature(f)" x-text="f"></button>
+            </template>
+          </div>
+          <div class="pc-hint" style="margin-top:6px;">Requires <strong>DC + Role</strong> preset above (runs directly on Infoblox instances). Probe selection is disabled.</div>
+        </div>
+      </template>
+    </div>
+
+    <template x-if="customQueries.trim()">
+      <div class="pc-form-actions">
+        <div class="pc-hint" style="display:flex; align-items:center; gap:6px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0; color:var(--accent);"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          Custom queries will run via <strong style="color:var(--text);">probe_dig_resolver_tcp</strong> only. Feature selection is hidden.
+        </div>
+      </div>
+    </template>
+
+    <div class="pc-form-actions">
+      <button class="pc-btn-run"
+        :disabled="running || isInfobloxMode ? (!presetDC || !presetRole || selectedInfFeatures.length === 0) : (selectedProbes.length === 0 || !anycast.trim())"
+        @click="triggerRun()">
+        <span x-text="running ? 'Running…' : (isInfobloxMode ? '▶ Run Infoblox Test' : '▶ Run Probe Test')"></span>
+      </button>
+      <template x-if="running">
+        <button class="btn btn-sm" style="color:var(--fail); border-color:var(--fail);"
+          @click="cancelRun()">✕ Cancel</button>
+      </template>
+    </div>
+  </div>
+
+  <!-- Region filter -->
+  <div class="card" style="margin-bottom:12px;" x-show="canManageJobs"
+    :style="isInfobloxMode ? 'opacity:.4; pointer-events:none;' : ''">
+    <div class="card-header" style="padding:10px 16px;">
+      <span>Probe Regions</span>
+      <span class="badge badge-neutral" x-text="selectedRegions.length + '/' + allRegions.length"></span>
+      <button class="btn btn-sm" @click="toggleAllRegions()" style="margin-left:auto;"
+        x-text="selectedRegions.length === allRegions.length ? 'Deselect All' : 'Select All'"></button>
+    </div>
+    <div class="card-body" style="padding:10px 16px;">
+      <div class="pc-region-chips">
+        <template x-for="r in allRegions" :key="r">
+          <button class="pc-region-chip" :class="selectedRegions.includes(r) ? 'active' : ''"
+            @click="toggleRegion(r)" x-text="r"></button>
+        </template>
+        <template x-if="allRegions.length === 0">
+          <span style="color:var(--text-dim); font-size:0.82rem;">No regions found</span>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Probe selection -->
+  <div class="card" style="margin-bottom:20px;" x-show="canManageJobs"
+    :style="isInfobloxMode ? 'opacity:.4; pointer-events:none;' : ''">
+    <div class="card-header">
+      Select Probes
+      <span class="badge badge-neutral" x-text="selectedProbes.length + '/' + filteredProbes.length + ' selected'"></span>
+      <button class="btn btn-sm" @click="selectHealthyProbes()" style="margin-left:auto;" x-show="canManageJobs">Select Healthy</button>
+      <button class="btn btn-sm" @click="toggleAllFilteredProbes()" style="margin-left:6px;" x-show="canManageJobs"
+        x-text="allFilteredSelected ? 'Deselect All' : 'Select All'"></button>
+    </div>
+    <div class="card-body">
+      <div class="pc-probe-grid">
+        <template x-for="p in filteredProbes" :key="p.probe_id">
+          <div class="pc-probe-card" :class="selectedProbes.includes(p.probe_id) ? 'selected' : ''"
+            @click="if (canManageJobs) toggleProbe(p.probe_id)">
+            <div class="pc-probe-check"></div>
+            <div class="pc-probe-info">
+              <div class="pc-probe-host" x-text="p.name || p.hostname"></div>
+              <div x-show="p.name" style="font-size:0.72rem;color:var(--text-muted);font-family:'JetBrains Mono',monospace;margin-top:1px;" x-text="p.hostname"></div>
+              <div class="pc-probe-meta">
+                <span class="pc-health-dot" :class="probeHealth(p)"></span>
+                <span x-text="probeHealth(p)"
+                  :style="probeHealth(p) === 'healthy' ? 'color:var(--ok)' : probeHealth(p) === 'unhealthy' ? 'color:var(--fail)' : ''"></span>
+                <span style="color:var(--border);">·</span>
+                <span x-text="p.status" style="font-size:0.72rem;"
+                  :style="'font-size:0.72rem;' + (p.status === 'active' ? 'color:var(--text-muted)' : p.status === 'unreachable' ? 'color:var(--fail)' : '')"></span>
+                <span style="color:var(--border);">·</span>
+                <span x-text="p.region || '—'"></span>
+              </div>
+            </div>
+          </div>
+        </template>
+        <template x-if="filteredProbes.length === 0">
+          <div style="color:var(--text-dim); font-size:0.85rem; padding:8px;">No probes in selected regions.</div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <template x-if="lastRun">
+    <div class="pc-results">
+      <div class="card">
+        <div class="card-header">
+          <span>Run Results</span>
+          <span class="pc-status" :class="lastRun.status">
+            <span class="dot"></span>
+            <span x-text="lastRun.status"></span>
+          </span>
+          <template x-if="lastRun.finishedAt">
+            <span style="margin-left:auto;font-size:0.78rem;color:var(--text-muted);"
+              x-text="Portal.formatRelative(lastRun.finishedAt)"></span>
+          </template>
+        </div>
+        <div class="card-body">
+          <div class="pc-log-area" x-text="lastRun.output"></div>
+          <template x-if="lastRun.reportUrl">
+            <div style="margin-top:10px;">
+              <a :href="lastRun.reportUrl" class="btn btn-sm" target="_blank">View Report</a>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script>
+function probeConsole() {
+  return {
+    canManageJobs: false,
+    probes: [],
+    selectedProbes: [],   // default: none selected
+    selectedRegions: [],
+    anycast: "",
+    featureMode: "all",
+    customFeatures: "",
+    customQueries: "",
+    running: false,
+    lastRun: null,
+    _abortCtrl: null,     // AbortController for in-flight fetch
+
+    // Infoblox feature mode
+    infobloxFeatureList: [
+      "infoblox_status",
+      "infoblox_bgp",
+      "infoblox_bfd",
+      "infoblox_ping",
+    ],
+    selectedInfFeatures: [],
+
+    get isInfobloxMode() {
+      return this.featureMode === 'infoblox';
+    },
+
+    // DC + Role preset
+    dcList: [],
+    dcConfigs: {},        // dc_name → DCSummary (list) or DCDetail (after selection)
+    presetDC: "",
+    presetRole: "",
+    loadingDCDetail: false,
+
+    probeHealth(p) {
+      return (p.config && p.config.health) || "unknown";
+    },
+
+    get presetRoles() {
+      const dc = this.dcConfigs[this.presetDC];
+      if (!dc || !dc.roles) return [];
+      return Object.keys(dc.roles).sort();
+    },
+
+    // Fetch full DCDetail (which includes roles) when the DC changes.
+    // /api/dcs list returns DCSummary (no roles); we need the detail endpoint.
+    async onPresetDCChange() {
+      this.presetRole = "";
+      if (!this.presetDC) return;
+      this.loadingDCDetail = true;
+      try {
+        const resp = await Portal.apiFetch(`/api/dcs/${encodeURIComponent(this.presetDC)}`);
+        if (resp && resp.ok) {
+          const detail = await resp.json();
+          this.dcConfigs[this.presetDC] = detail;
+          // Auto-select if only one role
+          const roles = Object.keys(detail.roles || {}).sort();
+          if (roles.length === 1) {
+            this.presetRole = roles[0];
+            this.onPresetRoleChange();
+          }
+        }
+      } catch (_) {}
+      this.loadingDCDetail = false;
+    },
+
+    onPresetRoleChange() {
+      if (!this.presetDC || !this.presetRole) return;
+      const dc = this.dcConfigs[this.presetDC];
+      if (!dc || !dc.roles) return;
+      const role = dc.roles[this.presetRole];
+      if (!role) return;
+
+      // Populate anycast VIPs
+      if (role.anycast_vips && role.anycast_vips.length > 0) {
+        this.anycast = role.anycast_vips.join(",");
+      }
+
+      // Populate probe features (only probe_* checks)
+      const probeFeatures = (role.checks || []).filter(f => f.startsWith("probe_"));
+      if (probeFeatures.length > 0) {
+        this.featureMode = "custom";
+        this.customFeatures = probeFeatures.join(",");
+      }
+
+      // Clear custom queries so role features take effect
+      this.customQueries = "";
+    },
+
+    toggleInfFeature(f) {
+      const idx = this.selectedInfFeatures.indexOf(f);
+      if (idx >= 0) this.selectedInfFeatures.splice(idx, 1);
+      else this.selectedInfFeatures.push(f);
+    },
+
+    get allRegions() {
+      return [...new Set(this.probes.map(p => p.region).filter(Boolean))].sort();
+    },
+
+    get filteredProbes() {
+      if (this.selectedRegions.length === 0) return this.probes;
+      return this.probes.filter(p => this.selectedRegions.includes(p.region));
+    },
+
+    get allFilteredSelected() {
+      const ids = this.filteredProbes.map(p => p.probe_id);
+      return ids.length > 0 && ids.every(id => this.selectedProbes.includes(id));
+    },
+
+    async init() {
+      this.canManageJobs = Portal.canManageJobs();
+      await Promise.all([
+        this.loadProbes(),
+        this.loadDCConfigs(),
+      ]);
+      await this.loadLastRun();
+    },
+
+    async loadDCConfigs() {
+      try {
+        const resp = await Portal.apiFetch("/api/dcs");
+        if (resp && resp.ok) {
+          this.dcList = await resp.json();
+          this.dcConfigs = {};
+          for (const dc of this.dcList) {
+            this.dcConfigs[dc.dc_name] = dc;
+          }
+        }
+      } catch (_) {}
+    },
+
+    async loadLastRun() {
+      try {
+        const resp = await Portal.apiFetch("/api/schedules/probe/last-run");
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          if (data.status && data.status !== "none") {
+            this.lastRun = {
+              status: data.status,
+              output: data.output || "",
+              reportUrl: data.report_url || null,
+              finishedAt: data.finished_at || null,
+            };
+            if (data.params) {
+              if (data.params.anycast) this.anycast = data.params.anycast;
+              if (data.params.queries) this.customQueries = data.params.queries;
+            }
+          }
+        }
+      } catch (_) {}
+    },
+
+    async loadProbes() {
+      const resp = await Portal.apiFetch("/api/probes");
+      if (resp && resp.ok) {
+        this.probes = await resp.json();
+        // selectedRegions stays empty — no region filter by default (all probes shown)
+        this.selectedProbes = [];
+      }
+    },
+
+    selectHealthyProbes() {
+      this.selectedProbes = this.filteredProbes
+        .filter(p => (p.config && p.config.health) === "healthy")
+        .map(p => p.probe_id);
+    },
+
+    toggleRegion(r) {
+      const idx = this.selectedRegions.indexOf(r);
+      if (idx >= 0) this.selectedRegions.splice(idx, 1);
+      else this.selectedRegions.push(r);
+    },
+
+    toggleAllRegions() {
+      if (this.selectedRegions.length === this.allRegions.length) {
+        this.selectedRegions = [];
+      } else {
+        this.selectedRegions = [...this.allRegions];
+      }
+    },
+
+    toggleProbe(id) {
+      const idx = this.selectedProbes.indexOf(id);
+      if (idx >= 0) this.selectedProbes.splice(idx, 1);
+      else this.selectedProbes.push(id);
+    },
+
+    toggleAllFilteredProbes() {
+      const ids = this.filteredProbes.map(p => p.probe_id);
+      if (this.allFilteredSelected) {
+        this.selectedProbes = this.selectedProbes.filter(id => !ids.includes(id));
+      } else {
+        const current = new Set(this.selectedProbes);
+        for (const id of ids) current.add(id);
+        this.selectedProbes = [...current];
+      }
+    },
+
+    cancelRun() {
+      if (this._abortCtrl) {
+        this._abortCtrl.abort();
+        this._abortCtrl = null;
+      }
+      this.running = false;
+      if (this.lastRun) this.lastRun.status = "cancelled";
+      if (this.lastRun) this.lastRun.output = (this.lastRun.output || "") + "\n[cancelled by user]";
+    },
+
+    async triggerRun() {
+      if (!this.canManageJobs) return;
+      if (this.running) return;
+
+      // ── Infoblox mode: route to DC scheduler ─────────────────────────────
+      if (this.isInfobloxMode) {
+        if (!this.presetDC || !this.presetRole) {
+          Portal.toast('Select a DC and Role preset first', 'warning'); return;
+        }
+        if (this.selectedInfFeatures.length === 0) {
+          Portal.toast('Select at least one Infoblox feature', 'warning'); return;
+        }
+        this.running = true;
+        this.lastRun = { status: 'running', output: `Triggering Infoblox test for ${this.presetDC.toUpperCase()} · ${this.presetRole.toUpperCase()}…\n` };
+        try {
+          const body = {
+            target_filter: ['infoblox'],
+            roles: [this.presetRole],
+            features: [...this.selectedInfFeatures],
+          };
+          const resp = await Portal.apiFetch(
+            `/api/schedules/${encodeURIComponent(this.presetDC)}/trigger`,
+            { method: 'POST', body: JSON.stringify(body) }
+          );
+          if (resp && resp.ok) {
+            const data = await resp.json();
+            this.lastRun = {
+              status: 'running',
+              output: `Infoblox test queued for ${this.presetDC.toUpperCase()} · ${this.presetRole.toUpperCase()}.\n` +
+                `Features: ${this.selectedInfFeatures.join(', ')}\n\n` +
+                `Check the Runs page for results.`,
+            };
+            Portal.toast(data.detail || 'Infoblox test queued', 'success');
+          } else {
+            const err = await resp.json().catch(() => ({}));
+            this.lastRun = { status: 'failure', output: err.detail || 'Failed to trigger Infoblox test.' };
+            Portal.toast(err.detail || 'Failed to trigger', 'error');
+          }
+        } catch (e) {
+          this.lastRun = { status: 'failure', output: 'Error: ' + e.message };
+        }
+        this.running = false;
+        return;
+      }
+
+      // ── Probe mode ────────────────────────────────────────────────────────
+      this.running = true;
+      this._abortCtrl = new AbortController();
+      this.lastRun = { status: "running", output: "Starting probe test…\n" };
+      let regionSpec;
+      if (this.selectedRegions.length > 0) {
+        regionSpec = this.selectedRegions.join(",");
+      } else {
+        const dcKeys = [...new Set(
+          this.probes
+            .filter(p => this.selectedProbes.includes(p.probe_id))
+            .map(p => p.dc_name)
+            .filter(Boolean)
+        )];
+        regionSpec = dcKeys.length > 0 ? dcKeys.join(",") : "all";
+      }
+
+      // Build label: include role context if a preset was loaded
+      const roleLabel = (this.presetDC && this.presetRole)
+        ? `${this.presetDC}·${this.presetRole.toUpperCase()}`
+        : "anycast";
+
+      const body = {
+        anycast: this.anycast.trim(),
+        region: regionSpec,
+        label: roleLabel,
+      };
+      if (this.customQueries.trim()) {
+        body.queries = this.customQueries.trim();
+      } else if (this.featureMode === "custom" && this.customFeatures.trim()) {
+        body.features = this.customFeatures.trim();
+      }
+
+      try {
+        const resp = await Portal.apiFetch("/api/schedules/probe/trigger", {
+          method: "POST",
+          body: JSON.stringify(body),
+          signal: this._abortCtrl.signal,
+        });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          const header = roleLabel !== "anycast"
+            ? `── ${roleLabel} probe test ──\n`
+            : "";
+          this.lastRun = {
+            status: data.status || "success",
+            output: header + (data.output || "Probe test completed."),
+            reportUrl: data.report_url || null,
+          };
+          Portal.toast("Probe test completed", "success");
+        } else {
+          const err = await resp.json().catch(() => ({}));
+          this.lastRun = {
+            status: "failure",
+            output: err.detail || "Probe test failed.",
+          };
+          Portal.toast(err.detail || "Probe test failed", "error");
+        }
+      } catch (e) {
+        if (e.name === "AbortError") {
+          // Handled by cancelRun() already
+        } else {
+          this.lastRun = { status: "failure", output: "Error: " + e.message };
+        }
+      }
+      this._abortCtrl = null;
+      this.running = false;
+    },
+  };
+}
+</script>
+{% endblock %}

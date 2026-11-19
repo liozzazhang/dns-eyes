@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Login{% endblock %}
+{% block body %}
+<div class="login-page" x-data="loginForm()">
+  <div class="login-card">
+    <div class="login-brand">
+      <h1>dns-eyes</h1>
+      <p>Global DNS Assurance Portal</p>
+    </div>
+    <div class="login-error" :class="{ 'visible': error }" x-text="error"></div>
+
+    <template x-if="ssoEnabled">
+      <div>
+        <a class="btn btn-primary" href="/api/auth/saml/login"
+           style="width:100%; justify-content:center; margin-bottom:8px;">
+          Sign in with SSO
+        </a>
+        <div style="display:flex;align-items:center;gap:8px;margin:12px 0;color:var(--text-muted);font-size:12px;">
+          <span style="flex:1;height:1px;background:var(--border);"></span>
+          <span>or sign in locally</span>
+          <span style="flex:1;height:1px;background:var(--border);"></span>
+        </div>
+      </div>
+    </template>
+
+    <!-- Local password form stays available even with SSO on: it is the
+         break-glass path when the IdP is down or a group mapping is wrong. -->
+    <form @submit.prevent="submit()">
+      <div class="form-group">
+        <label class="form-label" for="username">Username</label>
+        <input class="form-input" id="username" type="text" x-model="username" required autocomplete="username" placeholder="admin">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="password">Password</label>
+        <input class="form-input" id="password" type="password" x-model="password" required autocomplete="current-password">
+      </div>
+      <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top:8px;" :disabled="loading">
+        <span x-show="!loading">Sign in</span>
+        <span x-show="loading" class="spinner" style="width:16px;height:16px;"></span>
+      </button>
+    </form>
+  </div>
+</div>
+<script>
+function loginForm() {
+  return {
+    username: "",
+    password: "",
+    error: "",
+    loading: false,
+    ssoEnabled: false,
+
+    async init() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("sso_error")) {
+        this.error = "SSO sign-in was rejected. Contact an administrator or sign in locally.";
+      }
+      if (params.get("sso")) {
+        await this.completeSso();
+        return;
+      }
+      try {
+        const resp = await fetch("/api/auth/sso/status");
+        if (resp.ok) this.ssoEnabled = (await resp.json()).enabled === true;
+      } catch (_) { /* SSO button just stays hidden */ }
+    },
+
+    /* The SAML ACS endpoint cannot hand a Bearer token to localStorage, so it
+       leaves a single-use code in an HttpOnly cookie and redirects here; this
+       trades the code for the JWT. */
+    async completeSso() {
+      this.loading = true;
+      /* Drop the ?sso=1 marker up front. The handoff code is single-use, so a
+         refresh (or the browser replaying this navigation) would otherwise
+         re-run an exchange that is guaranteed to 401 and flash a red error
+         the user never triggered. */
+      try { history.replaceState({}, "", "/portal/login"); } catch (_) { /* noop */ }
+      try {
+        const resp = await fetch("/api/auth/sso/exchange", { method: "POST" });
+        if (resp.ok) {
+          const data = await resp.json();
+          await this.finishLogin(data.access_token);
+          return;
+        }
+        /* Exchange failed. If a token is already in hand — e.g. a duplicated
+           exchange raced and the first one won — sign-in actually succeeded,
+           so continue quietly instead of showing an alarming error. */
+        if (Portal.isLoggedIn()) {
+          const landing = await Portal.landingPath();
+          window.location.href = landing || "/portal/";
+          return;
+        }
+        const data = await resp.json().catch(() => ({}));
+        this.error = data.detail || "SSO sign-in could not be completed. Please try again.";
+        this.ssoEnabled = true;
+      } catch (e) {
+        this.error = "Connection error while completing SSO sign-in.";
+        this.ssoEnabled = true;
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async submit() {
+      this.error = "";
+      this.loading = true;
+      try {
+        const resp = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: this.username, password: this.password }),
+        });
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          this.error = data.detail || "Invalid username or password";
+          return;
+        }
+        const data = await resp.json();
+        await this.finishLogin(data.access_token);
+      } catch (e) {
+        this.error = "Connection error. Please try again.";
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async finishLogin(token) {
+      /* Decode role from JWT payload */
+      let role = "viewer";
+      try {
+        const payload = JSON.parse(atob(token.split(".")[1]));
+        role = payload.role || role;
+      } catch (_) { /* best effort */ }
+      Portal.setAuth(token, role);
+      /* Land on the first module this user can actually open — a user without
+         dashboard access would otherwise stare at an empty overview. */
+      const landing = await Portal.landingPath();
+      window.location.href = landing || "/portal/denied";
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,685 @@
+{% extends "base.html" %}
+{% block title %}Infoblox Grid{% endblock %}
+{% block topbar_title %}Infoblox Grid{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-overview-sync', {scope: 'all'})">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+    Sync All
+  </button>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-overview-refresh')">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Refresh
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  /* ── snapshot bar ────────────────────────────────────────── */
+  .snap-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 20px;
+    font-size: .82rem;
+  }
+  .snap-bar .snap-id {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .8rem;
+    color: var(--accent);
+  }
+  .snap-meta-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .snap-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    background: var(--bg-hover);
+    border: 1px solid var(--border);
+    font-size: .72rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .snap-pill strong { color: var(--text); font-weight: 600; }
+
+  /* ── nav cards ───────────────────────────────────────────── */
+  .grid-overview-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 14px;
+    margin-bottom: 28px;
+  }
+  .grid-nav-card {
+    display: block;
+    text-decoration: none;
+    color: inherit;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-top: 3px solid transparent;
+    border-radius: var(--radius);
+    padding: 18px 20px 16px;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+  }
+  .grid-nav-card:hover {
+    background: var(--bg-hover);
+    box-shadow: 0 2px 12px rgba(0,0,0,.18);
+  }
+  .grid-nav-card.nav-members  { border-top-color: #58a6ff; }
+  .grid-nav-card.nav-licenses { border-top-color: #3fb950; }
+  .grid-nav-card.nav-nsgroups { border-top-color: #d29922; }
+  .grid-nav-card.nav-zones    { border-top-color: #f85149; }
+  .grid-nav-card.nav-hardware { border-top-color: #a371f7; }
+
+  .nav-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .nav-card-icon {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .nav-card-arrow {
+    color: var(--text-dim, var(--text-muted));
+    opacity: .5;
+    transition: opacity .15s, transform .15s;
+  }
+  .grid-nav-card:hover .nav-card-arrow { opacity: 1; transform: translateX(2px); }
+
+  .nav-card-sync {
+    position: absolute;
+    bottom: 12px; right: 12px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: .7rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: flex; align-items: center; gap: 4px;
+    opacity: 0;
+    transition: opacity .15s, background .15s;
+    z-index: 2;
+  }
+  .grid-nav-card:hover .nav-card-sync { opacity: 1; }
+  .nav-card-sync:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-card-sync:disabled { cursor: not-allowed; opacity: .4 !important; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .nav-card-sync .spin { animation: spin .7s linear infinite; }
+
+  .nav-card-metric {
+    font-size: 2.2rem;
+    font-weight: 700;
+    line-height: 1;
+    font-family: 'JetBrains Mono', monospace;
+    margin-bottom: 4px;
+  }
+  .nav-card-label {
+    font-size: .78rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-weight: 600;
+  }
+  .nav-card-sub {
+    font-size: .74rem;
+    color: var(--text-dim, var(--text-muted));
+    margin-top: 5px;
+  }
+
+  .icon-members  { background: rgba(88,166,255,.12); color: #58a6ff; }
+  .icon-licenses { background: rgba(63,185,80,.12);  color: #3fb950; }
+  .icon-nsgroups { background: rgba(210,153,34,.12); color: #d29922; }
+  .icon-zones    { background: rgba(248,81,73,.12);  color: #f85149; }
+  .icon-hardware { background: rgba(163,113,247,.12);color: #a371f7; }
+
+  /* ── summary layout ──────────────────────────────────────── */
+  .grid-summary-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 900px) {
+    .grid-summary-row { grid-template-columns: 1fr; }
+  }
+  .summary-table-card { margin-bottom: 0; }
+
+  /* ── linked table rows ───────────────────────────────────── */
+  .data-table tbody tr.row-link {
+    cursor: pointer;
+  }
+  .data-table tbody tr.row-link:hover td {
+    background: rgba(88,166,255,.05);
+  }
+  .row-link td:first-child .link-text {
+    color: var(--text);
+  }
+  .row-link:hover td:first-child .link-text {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .row-link td:last-child { position: relative; }
+  .row-link-arrow {
+    opacity: 0;
+    color: var(--text-dim);
+    font-size: .7rem;
+    transition: opacity .1s;
+    float: right;
+  }
+  .row-link:hover .row-link-arrow { opacity: 1; }
+
+  /* ── zone kind badges ────────────────────────────────────── */
+  .zone-kind-badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: .75rem;
+    font-weight: 500;
+  }
+  .badge-authoritative { background: rgba(88,166,255,.12);  color: #58a6ff; }
+  .badge-delegation    { background: rgba(163,113,247,.12); color: #a371f7; }
+  .badge-auto-created  { background: rgba(139,148,158,.12); color: #8b949e; }
+  .badge-forward       { background: rgba(210,153,34,.12);  color: #d29922; }
+  .badge-stub          { background: rgba(248,81,73,.12);   color: #f85149; }
+
+  /* exp-dot and dot-* color classes defined in portal.css */
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridOverview()"
+  @grid-overview-sync.window="sync($event.detail.scope)"
+  @grid-overview-refresh.window="load()">
+
+  {# ── snapshot bar ─────────────────────────────────────────── #}
+  <div class="snap-bar" x-show="overview.snapshot">
+    <div class="snap-meta-pills">
+      <span class="snap-pill">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span x-text="overview.snapshot ? Portal.formatRelative(overview.snapshot.collected_at) : ''"></span>
+      </span>
+      <span class="snap-pill">
+        ID: <strong class="snap-id" x-text="overview.snapshot?.snapshot_id"></strong>
+      </span>
+      <span class="snap-pill" x-show="overview.snapshot?.source_version">
+        NIOS <strong x-text="overview.snapshot?.source_version"></strong>
+      </span>
+      <span class="snap-pill" x-show="overview.snapshot?.metadata?.license_source">
+        License via <strong x-text="overview.snapshot?.metadata?.license_source"></strong>
+      </span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+      <span style="color:var(--text-muted); font-size:.78rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="changeSnapshot()" style="min-width:240px; max-width:360px; font-size:.82rem;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+  <div class="snap-bar" x-show="!overview.snapshot" style="color:var(--text-muted); justify-content:center;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    No snapshot yet — run <strong style="margin:0 4px;">dns-eyes grid sync</strong> or click Sync above.
+  </div>
+
+  <div class="grid-overview-cards">
+
+    <a href="/portal/grid/members" class="grid-nav-card nav-members">
+      <div class="nav-card-head">
+        <div class="nav-card-icon icon-members">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </div>
+        <div class="nav-card-arrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+      </div>
+      <div class="nav-card-metric" style="color:#58a6ff;" x-text="overview.total_members ?? '—'"></div>
+      <div class="nav-card-label">Members</div>
+      <div class="nav-card-sub" x-text="memberProblemSub()"></div>
+      <button class="nav-card-sync" :disabled="syncing" @click.prevent.stop="sync('members')" title="Sync members data">
+        <svg :class="syncingScope==='members' ? 'spin' : ''" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span x-text="syncingScope==='members' ? 'Syncing…' : 'Sync'"></span>
+      </button>
+    </a>
+
+    <a href="/portal/grid/licenses" class="grid-nav-card nav-licenses">
+      <div class="nav-card-head">
+        <div class="nav-card-icon icon-licenses">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        </div>
+        <div class="nav-card-arrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+      </div>
+      <div class="nav-card-metric" style="color:#3fb950;" x-text="overview.license_types ?? '—'"></div>
+      <div class="nav-card-label">License Types</div>
+      <div class="nav-card-sub" x-text="licenseExpirySub()"></div>
+      <button class="nav-card-sync" :disabled="syncing" @click.prevent.stop="sync('licenses')" title="Sync license data">
+        <svg :class="syncingScope==='licenses' ? 'spin' : ''" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span x-text="syncingScope==='licenses' ? 'Syncing…' : 'Sync'"></span>
+      </button>
+    </a>
+
+    <a href="/portal/grid/hardware" class="grid-nav-card nav-hardware">
+      <div class="nav-card-head">
+        <div class="nav-card-icon icon-hardware">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </div>
+        <div class="nav-card-arrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+      </div>
+      <div class="nav-card-metric" style="color:#a371f7;" x-text="hwSummary.length || '—'"></div>
+      <div class="nav-card-label">Hardware Types</div>
+      <div class="nav-card-sub">Platform inventory</div>
+      <button class="nav-card-sync" :disabled="syncing" @click.prevent.stop="sync('members')" title="Sync hardware/members data">
+        <svg :class="syncingScope==='members' ? 'spin' : ''" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span x-text="syncingScope==='members' ? 'Syncing…' : 'Sync'"></span>
+      </button>
+    </a>
+
+    <a href="/portal/grid/nsgroups" class="grid-nav-card nav-nsgroups">
+      <div class="nav-card-head">
+        <div class="nav-card-icon icon-nsgroups">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="3"/><line x1="12" y1="8" x2="12" y2="11"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="6.7" y1="17.3" x2="10" y2="13"/><line x1="17.3" y1="17.3" x2="14" y2="13"/></svg>
+        </div>
+        <div class="nav-card-arrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+      </div>
+      <div class="nav-card-metric" style="color:#d29922;" x-text="overview.nsgroup_count ?? '—'"></div>
+      <div class="nav-card-label">NS Groups</div>
+      <div class="nav-card-sub"><span x-text="overview.nsgroup_count ?? 0"></span> nameserver groups</div>
+      <button class="nav-card-sync" :disabled="syncing" @click.prevent.stop="sync('nsgroups')" title="Sync NS groups data">
+        <svg :class="syncingScope==='nsgroups' ? 'spin' : ''" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span x-text="syncingScope==='nsgroups' ? 'Syncing…' : 'Sync'"></span>
+      </button>
+    </a>
+
+    <a href="/portal/grid/zones" class="grid-nav-card nav-zones">
+      <div class="nav-card-head">
+        <div class="nav-card-icon icon-zones">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        </div>
+        <div class="nav-card-arrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+      </div>
+      <div class="nav-card-metric" style="color:#f85149;" x-text="overview.total_zones ?? '—'"></div>
+      <div class="nav-card-label">Zones</div>
+      <div class="nav-card-sub"><span x-text="overview.zone_kinds ?? 0"></span> zone types</div>
+      <button class="nav-card-sync" :disabled="syncing" @click.prevent.stop="sync('zones')" title="Sync zones data">
+        <svg :class="syncingScope==='zones' ? 'spin' : ''" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span x-text="syncingScope==='zones' ? 'Syncing…' : 'Sync'"></span>
+      </button>
+    </a>
+
+  </div>
+
+  {# summary row 1: License + Zone #}
+  <div class="grid-summary-row">
+
+    {# License Summary #}
+    <div class="card summary-table-card" style="overflow:hidden;">
+      <div class="card-header">
+        License Summary
+        <a href="/portal/grid/licenses" class="btn btn-sm">View all →</a>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table">
+          <thead><tr><th>License Type</th><th>Expiry Status</th><th style="text-align:right;">Members</th></tr></thead>
+          <tbody>
+            <template x-for="row in licenses" :key="row.license_type">
+              <tr class="row-link" @click="navigate(licenseLink(row))">
+                <td>
+                  <span class="link-text" x-text="row.license_type"></span>
+                </td>
+                <td style="white-space:nowrap;">
+                  <template x-for="d in (row._dots || [])" :key="d.color + d.count">
+                    <span style="display:inline-flex; align-items:center; gap:2px; margin-right:6px; font-size:.72rem;">
+                      <span class="exp-dot" :class="'dot-' + d.color"></span>
+                      <span style="color:var(--text-muted);" x-text="d.count"></span>
+                    </span>
+                  </template>
+                  <span x-show="!(row._dots||[]).length" style="color:var(--text-muted);">—</span>
+                </td>
+                <td style="text-align:right;">
+                  <span x-text="row.member_count"></span>
+                  <span class="row-link-arrow">→</span>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="licenses.length === 0">
+              <td colspan="3" style="color:var(--text-muted);">No data</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# Zone Summary #}
+    <div class="card summary-table-card" style="overflow:hidden;">
+      <div class="card-header">
+        Zone Summary
+        <a href="/portal/grid/zones" class="btn btn-sm">View all →</a>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table">
+          <thead><tr><th>DNS View</th><th>Type</th><th style="text-align:right;">Count</th></tr></thead>
+          <tbody>
+            <template x-for="row in zoneViews" :key="row.view_name + '|' + row.zone_kind">
+              <tr class="row-link" @click="navigate(zoneLink(row))">
+                <td>
+                  <span class="link-text" x-text="row.view_name"></span>
+                </td>
+                <td>
+                  <span class="zone-kind-badge" :class="kindBadge(row.zone_kind)" x-text="row.zone_kind"></span>
+                </td>
+                <td style="text-align:right;">
+                  <span x-text="row.zone_count"></span>
+                  <span class="row-link-arrow">→</span>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="zoneViews.length === 0">
+              <td colspan="3" style="color:var(--text-muted);">No data</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  {# summary row 2: Hardware + NS Group #}
+  <div class="grid-summary-row">
+
+    {# Hardware Summary #}
+    <div class="card summary-table-card" style="overflow:hidden;">
+      <div class="card-header">
+        Hardware Summary
+        <a href="/portal/grid/hardware" class="btn btn-sm">View all →</a>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table">
+          <thead><tr><th>Hardware Type</th><th>Platform</th><th style="text-align:right;">Count</th></tr></thead>
+          <tbody>
+            <template x-for="row in hwSummary" :key="row.hw_type">
+              <tr class="row-link" @click="navigate(hwLink(row))">
+                <td>
+                  <span class="link-text" x-text="row.hw_type"></span>
+                </td>
+                <td style="font-size:.78rem; color:var(--text-muted);" x-text="row.platforms || '—'"></td>
+                <td style="text-align:right;">
+                  <span x-text="row.count"></span>
+                  <span class="row-link-arrow">→</span>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="hwSummary.length === 0">
+              <td colspan="3" style="color:var(--text-muted);">No data</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# NS Group Summary #}
+    <div class="card summary-table-card" style="overflow:hidden;">
+      <div class="card-header">
+        NS Group Summary
+        <a href="/portal/grid/nsgroups" class="btn btn-sm">View all →</a>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table">
+          <thead><tr><th>Group Name</th><th>Type</th><th style="text-align:right;">Members</th></tr></thead>
+          <tbody>
+            <template x-for="row in nsgroups" :key="row.group_name">
+              <tr class="row-link" @click="navigate(nsgLink(row))">
+                <td style="font-size:.82rem;">
+                  <span class="link-text" x-text="row.group_name"></span>
+                </td>
+                <td style="font-size:.78rem; color:var(--text-muted);" x-text="row.group_type"></td>
+                <td style="text-align:right;">
+                  <span x-text="row.member_count"></span>
+                  <span class="row-link-arrow">→</span>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="nsgroups.length === 0">
+              <td colspan="3" style="color:var(--text-muted);">No data</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  {# ── sync diagnostics ─────────────────────────────────────── #}
+  <div class="card" style="margin-top:14px;" x-show="overview.snapshot?.metadata && Object.keys(overview.snapshot.metadata).length">
+    <div class="card-header" style="cursor:pointer; user-select:none; font-size:.8rem;" @click="showDiag = !showDiag">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        :style="showDiag ? 'transform:rotate(90deg)' : ''"
+        style="margin-right:6px; transition:transform .15s; vertical-align:middle;">
+        <polyline points="9 18 15 12 9 6"/>
+      </svg>
+      Sync Diagnostics
+    </div>
+    <div class="card-body" style="padding:0;" x-show="showDiag" x-transition>
+      <table class="data-table">
+        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+        <tbody>
+          <template x-for="key in Object.keys(overview.snapshot?.metadata || {}).sort()" :key="key">
+            <tr>
+              <td style="font-family:'JetBrains Mono',monospace; font-size:.78rem;" x-text="key"></td>
+              <td style="font-size:.82rem;" x-text="overview.snapshot.metadata[key]"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+function gridOverview() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    overview: {},
+    licenses: [],
+    zoneViews: [],
+    hwSummary: [],
+    nsgroups: [],
+    allMembers: [],
+    syncing: false,
+    syncingScope: null,
+    showDiag: false,
+
+    kindBadge(k) {
+      const m = { 'Authoritative':'badge-authoritative', 'Delegation':'badge-delegation',
+                   'Auto-created':'badge-auto-created', 'Forward':'badge-forward', 'Stub':'badge-stub' };
+      return m[k] || 'badge-authoritative';
+    },
+
+    // ── deep-link helpers ──────────────────────────────────────
+    navigate(path) {
+      window.location.href = Portal.withGridSnapshot(path, this.selectedSnapshotId);
+    },
+    zoneLink(row) {
+      const p = new URLSearchParams();
+      if (row.view_name) p.set('view_name', row.view_name);
+      if (row.zone_kind) p.set('kind', row.zone_kind);
+      return '/portal/grid/zones?' + p.toString();
+    },
+    hwLink(row) {
+      const p = new URLSearchParams();
+      if (row.hw_type && row.hw_type !== 'Unknown') p.set('hw_type', row.hw_type);
+      return '/portal/grid/hardware?' + p.toString();
+    },
+    licenseLink(row) {
+      const p = new URLSearchParams();
+      if (row.license_type) p.set('license', row.license_type);
+      return '/portal/grid/licenses?' + p.toString();
+    },
+    nsgLink(row) {
+      const p = new URLSearchParams();
+      if (row.group_name) p.set('group', row.group_name);
+      return '/portal/grid/nsgroups?' + p.toString();
+    },
+
+    // ── nav card sub-text ──────────────────────────────────────
+    memberProblemSub() {
+      const problems = this.allMembers.filter(m => {
+        const lo = (m.status || '').toLowerCase();
+        return lo === 'offline' || lo.includes('failed') || lo.includes('error')
+          || lo.includes('warning') || lo.includes('threshold');
+      }).length;
+      if (!this.allMembers.length) return 'Click to manage';
+      if (problems === 0) return 'All members healthy';
+      return problems + ' member' + (problems !== 1 ? 's' : '') + ' need attention';
+    },
+    licenseExpirySub() {
+      let expired = 0, soon = 0;
+      for (const m of this.allMembers) {
+        for (const l of (m.licenses || [])) {
+          if (!l.expiration) continue;
+          const d = new Date(l.expiration);
+          if (isNaN(d)) continue;
+          const days = (d - new Date()) / 86400000;
+          if (days < 0) expired++;
+          else if (days < 30) soon++;
+        }
+      }
+      if (expired > 0) return expired + ' expired · ' + soon + ' expiring soon';
+      if (soon > 0) return soon + ' expiring within 30 days';
+      return 'All licenses healthy';
+    },
+
+    // ── expiry helpers ─────────────────────────────────────────
+    _expiryColor(exp) {
+      if (!exp) return 'grey';
+      const d = new Date(exp);
+      if (isNaN(d)) return 'grey';
+      const days = (d - new Date()) / 86400000;
+      if (days < 0) return 'red';
+      if (days < 30) return 'orange';
+      if (days < 90) return 'yellow';
+      return 'green';
+    },
+
+    _buildDots(members, licenseType) {
+      const counts = { green: 0, yellow: 0, orange: 0, red: 0, grey: 0 };
+      for (const m of members) {
+        for (const l of (m.licenses || [])) {
+          if ((l.type || '').toLowerCase() === licenseType.toLowerCase()) {
+            counts[this._expiryColor(l.expiration)]++;
+          }
+        }
+      }
+      const order = ['red', 'orange', 'yellow', 'green'];
+      return order.filter(c => counts[c] > 0).map(c => ({ color: c, count: counts[c] }));
+    },
+
+    async init() {
+      await this.initSnapshotPicker();
+      await this.load();
+    },
+
+    async sync(scope = "all") {
+      if (this.syncing) return;
+      this.syncing = true;
+      this.syncingScope = scope;
+      const dismiss = Portal.syncToast(`Syncing ${Portal._scopeLabel(scope)}…`);
+      try {
+        const url = `/api/grid/sync?scope=${encodeURIComponent(scope)}`;
+        const resp = await Portal.apiFetch(url, { method: "POST" });
+        dismiss();
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          if (scope === "all") {
+            this.selectedSnapshotId = data.snapshot_id || "";
+            Portal.setGridSnapshotId(this.selectedSnapshotId, { updateUrl: true });
+            await this.initSnapshotPicker();
+          }
+          Portal.toast(data.detail || `${Portal._scopeLabel(scope)} sync complete`, "success");
+          await this.load();
+        } else {
+          Portal.toast("Sync failed: " + (resp ? await resp.text() : "no response"), "error");
+        }
+      } catch (e) {
+        dismiss();
+        Portal.toast("Sync error: " + e.message, "error");
+      } finally {
+        this.syncing = false;
+        this.syncingScope = null;
+      }
+    },
+
+    async load() {
+      const [ov, lic, zon, mem, nsg] = await Promise.all([
+        Portal.apiFetch(this.gridApi("/api/grid/overview")),
+        Portal.apiFetch(this.gridApi("/api/grid/licenses/summary")),
+        Portal.apiFetch(this.gridApi("/api/grid/zones/view-kind-summary")),
+        Portal.fetchAllGridMembers(this.selectedSnapshotId),
+        Portal.apiFetch(this.gridApi("/api/grid/nsgroups/summary")),
+      ]);
+      if (ov  && ov.ok)  this.overview   = await ov.json();  else this.overview   = {};
+      if (zon && zon.ok) this.zoneViews  = await zon.json(); else this.zoneViews  = [];
+      if (nsg && nsg.ok) this.nsgroups   = await nsg.json(); else this.nsgroups   = [];
+
+      if (Array.isArray(mem)) {
+        this.allMembers = mem;
+        const hwMap = {};
+        for (const m of mem) {
+          const hw = m.hw_type || 'Unknown';
+          if (!hwMap[hw]) hwMap[hw] = { count: 0, platforms: new Set() };
+          hwMap[hw].count += 1;
+          const plat = (m.host_platform || m.platform || '').trim();
+          if (plat) hwMap[hw].platforms.add(plat);
+        }
+        this.hwSummary = Object.entries(hwMap)
+          .map(([hw_type, info]) => ({
+            hw_type,
+            count: info.count,
+            platforms: [...info.platforms].join(', ') || '—',
+          }))
+          .sort((a, b) => b.count - a.count || a.hw_type.localeCompare(b.hw_type));
+      }
+
+      if (lic && lic.ok) {
+        const raw = await lic.json();
+        this.licenses = raw.map(row => ({
+          ...row,
+          _dots: this._buildDots(this.allMembers, row.license_type),
+        }));
+      } else {
+        this.licenses = [];
+      }
+
+      // Rewrite any static href links to include snapshot_id
+      setTimeout(() => Portal.rewriteGridLinks(document, this.selectedSnapshotId), 0);
+    },
+  };
+}
+</script>
+{% endblock %}

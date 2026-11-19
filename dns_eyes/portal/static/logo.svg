@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00ffc8"/>
+      <stop offset="100%" stop-color="#58a6ff"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#58a6ff"/>
+      <stop offset="100%" stop-color="#00ffc8"/>
+    </linearGradient>
+  </defs>
+  <!-- Eye shape (outer) -->
+  <path d="M12 64 C12 64 40 20 64 20 C88 20 116 64 116 64 C116 64 88 108 64 108 C40 108 12 64 12 64Z"
+    fill="none" stroke="url(#glow)" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Globe grid inside eye -->
+  <circle cx="64" cy="64" r="26" fill="none" stroke="#30363d" stroke-width="1.5"/>
+  <ellipse cx="64" cy="64" rx="12" ry="26" fill="none" stroke="#30363d" stroke-width="1"/>
+  <line x1="38" y1="64" x2="90" y2="64" stroke="#30363d" stroke-width="1"/>
+  <path d="M40 52 Q64 48 88 52" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <path d="M40 76 Q64 80 88 76" fill="none" stroke="#30363d" stroke-width="0.8"/>
+  <!-- Iris circle -->
+  <circle cx="64" cy="64" r="16" fill="none" stroke="url(#iris)" stroke-width="2.5"/>
+  <!-- Pupil -->
+  <circle cx="64" cy="64" r="7" fill="url(#iris)"/>
+  <!-- Highlight dot -->
+  <circle cx="59" cy="59" r="2.5" fill="#fff" opacity="0.85"/>
+  <!-- Scan lines (radar effect) -->
+  <line x1="64" y1="38" x2="64" y2="44" stroke="#00ffc8" stroke-width="1.5" opacity="0.5"/>
+  <line x1="64" y1="84" x2="64" y2="90" stroke="#00ffc8" stroke-width="1.5" opacity="0.5"/>
+  <line x1="38" y1="64" x2="44" y2="64" stroke="#00ffc8" stroke-width="1.5" opacity="0.5"/>
+  <line x1="84" y1="64" x2="90" y2="64" stroke="#00ffc8" stroke-width="1.5" opacity="0.5"/>
+  <!-- Corner ticks (targeting reticle) -->
+  <line x1="38" y1="42" x2="44" y2="48" stroke="#58a6ff" stroke-width="1" opacity="0.4"/>
+  <line x1="90" y1="42" x2="84" y2="48" stroke="#58a6ff" stroke-width="1" opacity="0.4"/>
+  <line x1="38" y1="86" x2="44" y2="80" stroke="#58a6ff" stroke-width="1" opacity="0.4"/>
+  <line x1="90" y1="86" x2="84" y2="80" stroke="#58a6ff" stroke-width="1" opacity="0.4"/>
+</svg>

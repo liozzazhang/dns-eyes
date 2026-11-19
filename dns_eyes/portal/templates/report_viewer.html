@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Report{% endblock %}
+{% block topbar_title %}Verification Report{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/runs" class="btn btn-sm">&larr; Runs</a>
+  <a class="btn btn-sm" :href="reportUrl" target="_blank" x-data="{reportUrl: '/api/reports/{{ report_filename }}'}">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+    Open in new tab
+  </a>
+{% endblock %}
+
+{% block head %}
+<style>
+  .report-frame-wrap {
+    position: relative;
+    width: 100%;
+    height: calc(100vh - 120px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg-deep);
+  }
+  .report-frame-wrap iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="report-frame-wrap">
+  <iframe src="/api/reports/{{ report_filename }}"></iframe>
+</div>
+{% endblock %}

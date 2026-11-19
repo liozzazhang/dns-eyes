@@ -1,0 +1,726 @@
+{% extends "base.html" %}
+{% block title %}Grid Licenses{% endblock %}
+{% block topbar_title %}Grid Licenses{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/grid" class="btn btn-sm">&larr; Grid Overview</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-page-sync', {scope: 'licenses'})">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Sync
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  /* row-active, dot-*, exp-text-*, status-pill, pill-* all defined in portal.css */
+  .lic-dot {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    vertical-align: middle;
+  }
+  .lic-dot-left  { margin-right: 6px; }
+  .lic-dot-right { margin-right: 4px; }
+  /* Clickable stat cards */
+  .stat-card.clickable {
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .stat-card.clickable:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(88,166,255,.12);
+  }
+  .stat-card.card-active {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px rgba(88,166,255,.18);
+    background: rgba(88,166,255,.05);
+  }
+  .stat-card.card-active .stat-label::after {
+    content: ' ●';
+    color: var(--accent);
+  }
+  .lic-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-card);
+  }
+  .lic-toolbar .input { font-size: .82rem; }
+  .lic-mini-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: .8rem;
+  }
+  .sortable-th {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  .sortable-th:hover { color: var(--text); }
+  .sort-ind {
+    margin-left: 4px;
+    color: var(--text-dim);
+    font-size: .72rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridLicenses()" @grid-page-sync.window="syncSection($event.detail.scope)">
+
+  <div class="snapshot-bar" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted);">
+      <span>Viewing snapshot</span>
+      <span class="snap-id" x-text="selectedSnapshotId || 'latest'"></span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="color:var(--text-muted); font-size:.82rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="selectedSnapshotId !== _loadedSnapshotId && changeSnapshot()" style="min-width:280px; max-width:380px;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-bottom:16px;">
+    <div class="stat-card">
+      <div class="stat-label">License Types</div>
+      <div class="stat-value" x-text="displayedLicenses.length"></div>
+      <div class="stat-sub"><span x-text="licenses.length"></span> total in snapshot</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Assignments</div>
+      <div class="stat-value" x-text="licenseAssignmentCount()"></div>
+      <div class="stat-sub">Member-license rows</div>
+    </div>
+    <div class="stat-card clickable" :class="licenseExpiryFilter === 'expired' ? 'card-active' : ''"
+      @click="toggleLicenseExpiryFilter('expired')"
+      title="Filter: show license types with at least one expired entry">
+      <div class="stat-label">Expired</div>
+      <div class="stat-value fail" x-text="expiryBucketCount('expired')"></div>
+      <div class="stat-sub">License entries already expired</div>
+    </div>
+    <div class="stat-card clickable" :class="licenseExpiryFilter === 'soon' ? 'card-active' : ''"
+      @click="toggleLicenseExpiryFilter('soon')"
+      title="Filter: show license types expiring within 30 days">
+      <div class="stat-label">Expiring Soon</div>
+      <div class="stat-value warn" x-text="expiryBucketCount('soon')"></div>
+      <div class="stat-sub">Within 30 days</div>
+    </div>
+    <div class="stat-card clickable" :class="licenseExpiryFilter === 'permanent' ? 'card-active' : ''"
+      @click="toggleLicenseExpiryFilter('permanent')"
+      title="Filter: show permanent (no expiry) license types">
+      <div class="stat-label">Permanent</div>
+      <div class="stat-value ok" x-text="expiryBucketCount('permanent')"></div>
+      <div class="stat-sub">No expiration date</div>
+    </div>
+    <div class="stat-card" x-show="selectedLicense">
+      <div class="stat-label">Selected License</div>
+      <div class="stat-value" style="font-size:1.1rem;" x-text="selectedLicense || '—'"></div>
+      <div class="stat-sub"><span x-text="displayedMembers.length"></span> matching members</div>
+    </div>
+  </div>
+
+  <div style="display:grid; grid-template-columns: 380px 1fr; gap:16px; align-items:start;">
+
+    {# left: license type list #}
+    <div class="card" style="overflow:hidden; position:sticky; top:16px;">
+      <div class="card-header">License Types</div>
+      <div class="card-body" style="padding:0;">
+        <div class="lic-toolbar">
+          <input type="text" class="input" placeholder="Filter license type…"
+            x-model.debounce.250ms="licenseSearch" style="min-width:160px; max-width:200px;">
+          <select class="input" x-model="licenseExpiryFilter" style="max-width:150px;">
+            <option value="">All Expiry</option>
+            <option value="expired">Expired</option>
+            <option value="soon">Soon (&lt;30d)</option>
+            <option value="warning">&lt;90d</option>
+            <option value="healthy">Healthy</option>
+            <option value="permanent">Permanent</option>
+            <option value="unknown">Unknown</option>
+          </select>
+          <select class="input" x-model="licenseSort" style="max-width:170px;">
+            <option value="members_desc">Members ↓</option>
+            <option value="members_asc">Members ↑</option>
+            <option value="expiry_asc">Expiry ↑</option>
+            <option value="expiry_desc">Expiry ↓</option>
+            <option value="type_asc">Type A→Z</option>
+            <option value="type_desc">Type Z→A</option>
+            <option value="problem_desc">Problem first</option>
+          </select>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Type</th><th style="text-align:right;">Members</th><th style="text-align:right;">Expiration</th></tr></thead>
+          <tbody>
+            <template x-for="row in displayedLicenses" :key="row.license_type">
+              <tr
+                style="cursor:pointer;"
+                :class="selectedLicense === row.license_type ? 'row-active' : ''"
+                @click="selectLicense(row.license_type)"
+              >
+                <td>
+                  <span class="lic-dot lic-dot-left" :class="expiryDotClass(row.earliest_expiry)"></span>
+                  <span x-text="row.license_type"></span>
+                </td>
+                <td style="text-align:right;" x-text="row.member_count"></td>
+                <td style="text-align:right;">
+                  <span class="exp-text" :class="expiryTextClass(row.earliest_expiry)" x-text="row.earliest_expiry || '—'"></span>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="displayedLicenses.length === 0">
+              <td colspan="3" style="color:var(--text-muted);">No data</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# right: members with selected license #}
+    <div>
+      <div class="card" x-show="!selectedLicense" style="padding:32px; text-align:center; color:var(--text-muted); font-size:.9rem;">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:10px; opacity:.35;"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        <div>Select a license type to see which members hold it.</div>
+      </div>
+
+      <div class="card" x-show="selectedLicense">
+        <div class="card-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <span>
+            Members with license:
+            <strong x-text="selectedLicense"></strong>
+            <span style="font-weight:normal; color:var(--text-muted); margin-left:6px;" x-text="'(' + displayedMembers.length + '/' + licenseMembers.length + ')'"></span>
+          </span>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input type="text" class="input" placeholder="Search hostname / IP…"
+              x-model.debounce.300ms="memberSearch" style="max-width:220px; font-size:.82rem; padding:4px 10px;">
+            <button @click="selectedLicense = null; licenseMembers = []; memberSearch = ''; memberStatusFilter = ''; memberExpiryFilter = ''; memberSiteFilter = ''; memberPage = 1;"
+              style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:1.1rem;">&times;</button>
+          </div>
+        </div>
+        <div class="lic-toolbar">
+          <select class="input" x-model="memberStatusFilter" style="max-width:150px;">
+            <option value="">All Status</option>
+            <option value="ok">Healthy</option>
+            <option value="warn">Warning</option>
+            <option value="critical">Critical</option>
+            <option value="offline">Offline</option>
+          </select>
+          <select class="input" x-model="memberExpiryFilter" style="max-width:150px;">
+            <option value="">All Expiry</option>
+            <option value="expired">Expired</option>
+            <option value="soon">Soon (&lt;30d)</option>
+            <option value="warning">&lt;90d</option>
+            <option value="healthy">Healthy</option>
+            <option value="permanent">Permanent</option>
+            <option value="unknown">Unknown</option>
+          </select>
+          <select class="input" x-model="memberSiteFilter" style="max-width:130px;">
+            <option value="">All Sites</option>
+            <template x-for="s in availableSites" :key="s">
+              <option :value="s" x-text="s"></option>
+            </template>
+          </select>
+          <select class="input" x-model="memberSort" style="max-width:180px;">
+            <option value="expiry_asc">Expiry ↑</option>
+            <option value="expiry_desc">Expiry ↓</option>
+            <option value="hostname_asc">Hostname A→Z</option>
+            <option value="hostname_desc">Hostname Z→A</option>
+            <option value="site_asc">Site A→Z</option>
+            <option value="site_desc">Site Z→A</option>
+            <option value="status_desc">Problem first</option>
+            <option value="detail_asc">Type Detail A→Z</option>
+          </select>
+          <span class="lic-mini-stat">
+            <span class="exp-dot dot-red"></span>
+            <span x-text="selectedBucketCount('expired')"></span>
+          </span>
+          <span class="lic-mini-stat">
+            <span class="exp-dot dot-orange"></span>
+            <span x-text="selectedBucketCount('soon')"></span>
+          </span>
+          <span class="lic-mini-stat">
+            <span class="exp-dot dot-yellow"></span>
+            <span x-text="selectedBucketCount('warning')"></span>
+          </span>
+          <span class="lic-mini-stat">
+            <span class="exp-dot dot-green"></span>
+            <span x-text="selectedBucketCount('healthy')"></span>
+          </span>
+          <span class="lic-mini-stat" style="cursor:pointer; padding:2px 6px; border-radius:6px; transition:background .12s;"
+            :style="memberStatusFilter === 'problem' ? 'background:rgba(248,81,73,.12);' : ''"
+            @click="toggleMemberStatusFilter('problem')"
+            title="Show only problem members (warning + critical + offline)">
+            <span x-text="selectedStatusCount('warn') + selectedStatusCount('critical') + selectedStatusCount('offline')"></span>
+            <span style="color:var(--fail);">⚠ problem members</span>
+          </span>
+          <button class="btn btn-sm" @click="openExportLicenses()" style="margin-left:auto;" title="Export filtered members to CSV">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export CSV
+          </button>
+        </div>
+
+        {# ── Export Modal ── #}
+        <div x-show="exportOpen" class="exp-modal-backdrop" @click.self="exportOpen = false" x-cloak style="display:none;">
+          <div class="exp-modal-dialog">
+            <div class="exp-modal-header">
+              <span>Export Licenses CSV</span>
+              <button class="exp-modal-close" @click="exportOpen = false">&times;</button>
+            </div>
+            <div class="exp-modal-body">
+              <div class="exp-modal-meta">
+                <span><strong x-text="_exportRows.length"></strong> rows · <span x-text="exportSelectedCount()"></span> fields selected</span>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-sm" @click="exportToggleAll(true)">All</button>
+                  <button class="btn btn-sm" @click="exportToggleAll(false)">None</button>
+                </div>
+              </div>
+              <div class="exp-fields-grid">
+                <template x-for="f in exportFields" :key="f.key">
+                  <label class="exp-field-label">
+                    <input type="checkbox" x-model="f.selected">
+                    <span x-text="f.label"></span>
+                  </label>
+                </template>
+              </div>
+            </div>
+            <div class="exp-modal-footer">
+              <button class="btn" @click="exportOpen = false">Cancel</button>
+              <button class="btn btn-primary" @click="doExport()" :disabled="exportNoneSelected() || _exporting">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span x-text="_exporting ? 'Preparing…' : 'Download CSV'"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="card-body" style="padding:0;">
+          <div x-show="membersLoading" style="padding:24px; text-align:center; color:var(--text-muted);">Loading…</div>
+          <table class="data-table" x-show="!membersLoading">
+            <thead>
+              <tr>
+                <th class="sortable-th" @click="toggleMemberSort('hostname')">Hostname<span class="sort-ind" x-text="sortIndicator('hostname')"></span></th>
+                <th>IPv4</th>
+                <th class="sortable-th" @click="toggleMemberSort('site')">Site<span class="sort-ind" x-text="sortIndicator('site')"></span></th>
+                <th class="sortable-th" @click="toggleMemberSort('expiry')">Expiration<span class="sort-ind" x-text="sortIndicator('expiry')"></span></th>
+                <th class="sortable-th" @click="toggleMemberSort('detail')">Type Detail<span class="sort-ind" x-text="sortIndicator('detail')"></span></th>
+                <th class="sortable-th" @click="toggleMemberSort('status')">Status<span class="sort-ind" x-text="sortIndicator('status')"></span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="m in pagedMembers" :key="m.member_ref + '|' + (m._lic_detail || '') + '|' + (m._lic_expiry || '')">
+                <tr>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;">
+                    <a href="/portal/grid/members" style="color:var(--accent); text-decoration:none;" x-text="m.hostname || m.member_ref"></a>
+                  </td>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;" x-text="m.ipv4 || '—'"></td>
+                  <td style="font-size:.82rem;" x-text="m.dc || '—'"></td>
+                  <td style="font-size:.82rem; white-space:nowrap;">
+                    <span class="lic-dot lic-dot-right" :class="expiryDotClass(m._lic_expiry)" x-show="m._lic_expiry"></span>
+                    <span class="exp-text" :class="expiryTextClass(m._lic_expiry)" x-text="m._lic_expiry || '—'"></span>
+                  </td>
+                  <td style="font-size:.82rem;" x-text="m._lic_detail || '—'"></td>
+                  <td>
+                    <span class="status-pill" :class="statusPillClass(m.status)" x-text="statusShort(m.status)"></span>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="displayedMembers.length === 0 && !membersLoading">
+                <td colspan="6" style="color:var(--text-muted); text-align:center; padding:20px;">No members found.</td>
+              </tr>
+            </tbody>
+          </table>
+          {# Pagination bar — shown when there are multiple pages #}
+          <div x-show="!membersLoading && memberTotalPages > 1"
+               style="display:flex; align-items:center; gap:10px; padding:8px 14px; border-top:1px solid var(--border); justify-content:center; flex-wrap:wrap;">
+            <button class="btn btn-sm" :disabled="memberPage <= 1" @click="memberPage = 1">&laquo;</button>
+            <button class="btn btn-sm" :disabled="memberPage <= 1" @click="memberPage--">&lsaquo; Prev</button>
+            <span style="font-size:.82rem; color:var(--text-muted);">
+              Page <strong x-text="memberPage"></strong> / <span x-text="memberTotalPages"></span>
+              &nbsp;·&nbsp;
+              <span x-text="displayedMembers.length"></span> members
+            </span>
+            <button class="btn btn-sm" :disabled="memberPage >= memberTotalPages" @click="memberPage++">Next &rsaquo;</button>
+            <button class="btn btn-sm" :disabled="memberPage >= memberTotalPages" @click="memberPage = memberTotalPages">&raquo;</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+function gridLicenses() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    ...Portal.exportMixin(),
+    _loadedSnapshotId: null,
+    licenses: [],
+    allMembers: [],
+    selectedLicense: null,
+    licenseMembers: [],
+    memberSearch: "",
+    membersLoading: false,
+    licenseSearch: "",
+    licenseExpiryFilter: "",
+    licenseSort: "members_desc",
+    memberStatusFilter: "",
+    memberExpiryFilter: "",
+    memberSiteFilter: "",
+    memberSort: "expiry_asc",
+    memberPage: 1,
+    memberPageSize: 50,
+
+    async init() {
+      await this.initSnapshotPicker();
+      await this.load();
+      // Reset to page 1 whenever any member-panel filter changes
+      ['memberSearch', 'memberExpiryFilter', 'memberStatusFilter', 'memberSiteFilter', 'memberSort'].forEach(prop => {
+        this.$watch(prop, () => { this.memberPage = 1; });
+      });
+      // apply preselect once, after initial load is done
+      const preselect = new URLSearchParams(window.location.search).get('license');
+      if (preselect) {
+        const matched = this.licenses.find(
+          l => l.license_type === preselect ||
+               l.license_type.toLowerCase() === preselect.toLowerCase()
+        );
+        if (matched) {
+          this.selectLicense(matched.license_type);
+          setTimeout(() => {
+            const el = document.querySelector('tr.row-active');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 80);
+        }
+      }
+      // default: auto-select NIOS if nothing was pre-selected via URL
+      if (!this.selectedLicense) {
+        const niosLic = this.licenses.find(l => l.license_type.toLowerCase() === 'nios');
+        if (niosLic) this.selectLicense(niosLic.license_type);
+      }
+    },
+
+    async load() {
+      this.selectedLicense = null;
+      this.licenseMembers = [];
+      const [licResp, memResp] = await Promise.all([
+        Portal.apiFetch(this.gridApi("/api/grid/licenses/summary")),
+        Portal.fetchAllGridMembers(this.selectedSnapshotId),
+      ]);
+      this.allMembers = Array.isArray(memResp) ? memResp : [];
+      if (licResp && licResp.ok) {
+        const raw = await licResp.json();
+        this.licenses = raw.map(row => {
+          const expiries = this._allExpiriesForType(row.license_type);
+          const buckets = this._expiryBuckets(expiries);
+          return {
+            ...row,
+            earliest_expiry: expiries[0] || '',
+            latest_expiry: expiries.length ? expiries[expiries.length - 1] : '',
+            _bucket_counts: buckets,
+            _problem_count: buckets.expired + buckets.soon + buckets.warning,
+          };
+        });
+      }
+      this._loadedSnapshotId = this.selectedSnapshotId;
+    },
+
+    _expiryBucket(exp) {
+      if (!exp) return 'unknown';
+      if (String(exp).toLowerCase() === 'permanent') return 'permanent';
+      const d = new Date(exp);
+      if (isNaN(d)) return 'unknown';
+      const days = (d - new Date()) / 86400000;
+      if (days < 0) return 'expired';
+      if (days < 30) return 'soon';
+      if (days < 90) return 'warning';
+      return 'healthy';
+    },
+    _expiryBuckets(expiries) {
+      const out = { expired: 0, soon: 0, warning: 0, healthy: 0, permanent: 0, unknown: 0 };
+      for (const exp of expiries) out[this._expiryBucket(exp)]++;
+      return out;
+    },
+    _allExpiriesForType(type) {
+      const dates = [];
+      for (const m of this.allMembers) {
+        for (const l of (m.licenses || [])) {
+          if ((l.type || '').toLowerCase() === type.toLowerCase()) {
+            dates.push(l.expiration || '');
+          }
+        }
+      }
+      return [...new Set(dates)].sort((a, b) => this._expirySortValue(a) - this._expirySortValue(b));
+    },
+    _expirySortValue(exp) {
+      if (!exp) return Number.POSITIVE_INFINITY - 2;
+      if (String(exp).toLowerCase() === 'permanent') return Number.POSITIVE_INFINITY - 1;
+      const ts = new Date(exp).getTime();
+      return Number.isNaN(ts) ? Number.POSITIVE_INFINITY : ts;
+    },
+
+    _expiryDays(exp) {
+      if (!exp) return 9999;
+      if (String(exp).toLowerCase() === 'permanent') return 9999;
+      const d = new Date(exp);
+      if (isNaN(d)) return 9999;
+      return (d - new Date()) / 86400000;
+    },
+
+    expiryDotClass(exp) {
+      const days = this._expiryDays(exp);
+      if (days === 9999) return 'dot-grey';
+      if (days < 0) return 'dot-red';
+      if (days < 30) return 'dot-orange';
+      if (days < 90) return 'dot-yellow';
+      return 'dot-green';
+    },
+
+    expiryTextClass(exp) {
+      const days = this._expiryDays(exp);
+      if (days === 9999) return '';
+      if (days < 0) return 'exp-text-red';
+      if (days < 30) return 'exp-text-orange';
+      if (days < 90) return 'exp-text-yellow';
+      return 'exp-text-green';
+    },
+
+    statusSeverity(s) {
+      if (!s) return 'ok';
+      const lo = s.toLowerCase();
+      if (lo === 'offline') return 'offline';
+      if (lo === 'running' || lo === 'online') return 'ok';
+      if (lo.includes('failed') || lo.includes('error')) return 'critical';
+      const pctMatch = s.match(/(\d+)%/);
+      if (pctMatch) {
+        const pct = parseInt(pctMatch[1], 10);
+        if (pct >= 100) return 'critical';
+        return 'warn';
+      }
+      if (lo.includes('warning') || lo.includes('threshold') || lo.includes('synchronization')) return 'warn';
+      return 'warn';
+    },
+    statusPillClass(s) { return 'pill-' + this.statusSeverity(s); },
+    statusShort(s) {
+      if (!s) return '—';
+      if (s === 'Running' || s === 'Offline') return s;
+      if (s.length > 30) return s.substring(0, 30) + '…';
+      return s;
+    },
+    licenseAssignmentCount() {
+      return this.allMembers.reduce((acc, m) => acc + ((m.licenses || []).length), 0);
+    },
+    expiryBucketCount(bucket) {
+      return this.allMembers.reduce(
+        (acc, m) => acc + (m.licenses || []).filter(l => this._expiryBucket(l.expiration || '') === bucket).length,
+        0,
+      );
+    },
+    selectedBucketCount(bucket) {
+      return this.licenseMembers.filter(m => this._expiryBucket(m._lic_expiry || '') === bucket).length;
+    },
+    selectedStatusCount(level) {
+      return this.licenseMembers.filter(m => this.statusSeverity(m.status) === level).length;
+    },
+    toggleMemberSort(field) {
+      const mapping = {
+        hostname: ["hostname_asc", "hostname_desc"],
+        expiry: ["expiry_asc", "expiry_desc"],
+        detail: ["detail_asc", "detail_desc"],
+        status: ["status_desc", "status_asc"],
+        site: ["site_asc", "site_desc"],
+      };
+      const [asc, desc] = mapping[field] || [];
+      this.memberSort = this.memberSort === asc ? desc : asc;
+    },
+    sortIndicator(field) {
+      const mapping = {
+        hostname_asc: ["hostname", "↑"],
+        hostname_desc: ["hostname", "↓"],
+        expiry_asc: ["expiry", "↑"],
+        expiry_desc: ["expiry", "↓"],
+        detail_asc: ["detail", "↑"],
+        detail_desc: ["detail", "↓"],
+        status_asc: ["status", "↑"],
+        status_desc: ["status", "↓"],
+        site_asc: ["site", "↑"],
+        site_desc: ["site", "↓"],
+      };
+      const match = mapping[this.memberSort];
+      return match && match[0] === field ? match[1] : "";
+    },
+
+    toggleLicenseExpiryFilter(bucket) {
+      // Only filter the left-panel license list; do NOT touch the right-panel member
+      // filter — the two panels have independent filter states.
+      this.licenseExpiryFilter = this.licenseExpiryFilter === bucket ? '' : bucket;
+    },
+
+    toggleMemberStatusFilter(level) {
+      this.memberStatusFilter = this.memberStatusFilter === level ? '' : level;
+    },
+
+    selectLicense(type) {
+      if (this.selectedLicense === type) {
+        this.selectedLicense = null;
+        this.licenseMembers = [];
+        this.memberSearch = "";
+        this.memberSiteFilter = "";
+        this.memberPage = 1;
+        return;
+      }
+      this.selectedLicense = type;
+      this.memberSearch = "";
+      this.memberStatusFilter = "";
+      this.memberExpiryFilter = "";
+      this.memberSiteFilter = "";
+      this.memberPage = 1;
+      this.membersLoading = true;
+      this.licenseMembers = this.allMembers
+        .filter(m => (m.licenses || []).some(l => (l.type || '').toLowerCase() === type.toLowerCase()))
+        .map(m => {
+          const matching = (m.licenses || []).filter(l => (l.type || '').toLowerCase() === type.toLowerCase());
+          // Pick the most informative expiry: prefer earliest dated expiry over
+          // 'Permanent' over '' so filters and colour-coding are accurate when
+          // WAPI + SSH merge produces duplicate rows for the same member+type.
+          const bestExpiry = matching.reduce((best, l) => {
+            const exp = l.expiration || '';
+            if (!best) return exp;
+            if (!exp) return best;
+            const bBucket = this._expiryBucket(best);
+            const eBucket = this._expiryBucket(exp);
+            if (bBucket === 'permanent' && eBucket !== 'permanent' && eBucket !== 'unknown') return exp;
+            if (eBucket === 'permanent' && bBucket !== 'permanent' && bBucket !== 'unknown') return best;
+            if (bBucket !== 'permanent' && eBucket !== 'permanent') {
+              return this._expirySortValue(exp) < this._expirySortValue(best) ? exp : best;
+            }
+            return best;
+          }, '');
+          return { ...m, _lic_expiry: bestExpiry, _lic_detail: (matching[0]?.type_detail || '') };
+        });
+      this.membersLoading = false;
+      setTimeout(() => Portal.rewriteGridLinks(document, this.selectedSnapshotId), 0);
+    },
+
+    get displayedLicenses() {
+      const q = this.licenseSearch.toLowerCase().trim();
+      const expiry = this.licenseExpiryFilter;
+      let rows = this.licenses.filter(row => {
+        const matchQ = !q || row.license_type.toLowerCase().includes(q);
+        const matchExpiry = !expiry || ((row._bucket_counts?.[expiry] || 0) > 0);
+        return matchQ && matchExpiry;
+      });
+
+      const cmpStr = (a, b) => String(a || "").localeCompare(String(b || ""));
+      rows = rows.slice().sort((a, b) => {
+        switch (this.licenseSort) {
+          case "members_asc":
+            return a.member_count - b.member_count || cmpStr(a.license_type, b.license_type);
+          case "members_desc":
+            return b.member_count - a.member_count || cmpStr(a.license_type, b.license_type);
+          case "expiry_asc":
+            return this._expirySortValue(a.earliest_expiry) - this._expirySortValue(b.earliest_expiry) || cmpStr(a.license_type, b.license_type);
+          case "expiry_desc":
+            return this._expirySortValue(b.latest_expiry || b.earliest_expiry) - this._expirySortValue(a.latest_expiry || a.earliest_expiry) || cmpStr(a.license_type, b.license_type);
+          case "type_desc":
+            return cmpStr(b.license_type, a.license_type);
+          case "problem_desc":
+            return (b._problem_count || 0) - (a._problem_count || 0) || b.member_count - a.member_count;
+          case "type_asc":
+          default:
+            return cmpStr(a.license_type, b.license_type);
+        }
+      });
+      return rows;
+    },
+
+    get displayedMembers() {
+      const q = this.memberSearch.toLowerCase().trim();
+      const status = this.memberStatusFilter;
+      const expiry = this.memberExpiryFilter;
+      const site = this.memberSiteFilter;
+      let rows = this.licenseMembers.filter(m => {
+        const matchQ = !q
+          || (m.hostname || '').toLowerCase().includes(q)
+          || (m.member_ref || '').toLowerCase().includes(q)
+          || (m.ipv4 || '').includes(q)
+          || (m._lic_detail || '').toLowerCase().includes(q)
+          || (m.dc || '').toLowerCase().includes(q);
+        const matchStatus = !status
+          || (status === 'problem' ? this.statusSeverity(m.status) !== 'ok' : this.statusSeverity(m.status) === status);
+        const matchExpiry = !expiry || this._expiryBucket(m._lic_expiry || '') === expiry;
+        const matchSite = !site || (m.dc || '') === site;
+        return matchQ && matchStatus && matchExpiry && matchSite;
+      });
+
+      const cmpStr = (a, b) => String(a || "").localeCompare(String(b || ""));
+      rows = rows.slice().sort((a, b) => {
+        switch (this.memberSort) {
+          case "hostname_desc":
+            return cmpStr(b.hostname || b.member_ref, a.hostname || a.member_ref);
+          case "hostname_asc":
+            return cmpStr(a.hostname || a.member_ref, b.hostname || b.member_ref);
+          case "expiry_desc":
+            return this._expirySortValue(b._lic_expiry) - this._expirySortValue(a._lic_expiry) || cmpStr(a.hostname, b.hostname);
+          case "detail_desc":
+            return cmpStr(b._lic_detail, a._lic_detail);
+          case "detail_asc":
+            return cmpStr(a._lic_detail, b._lic_detail);
+          case "site_asc":
+            return cmpStr(a.dc || '', b.dc || '') || cmpStr(a.hostname, b.hostname);
+          case "site_desc":
+            return cmpStr(b.dc || '', a.dc || '') || cmpStr(a.hostname, b.hostname);
+          case "status_asc":
+            return cmpStr(this.statusSeverity(a.status), this.statusSeverity(b.status));
+          case "status_desc": {
+            const sev = { offline: 4, critical: 3, warn: 2, ok: 1 };
+            return (sev[this.statusSeverity(b.status)] || 0) - (sev[this.statusSeverity(a.status)] || 0)
+              || this._expirySortValue(a._lic_expiry) - this._expirySortValue(b._lic_expiry);
+          }
+          case "expiry_asc":
+          default:
+            return this._expirySortValue(a._lic_expiry) - this._expirySortValue(b._lic_expiry) || cmpStr(a.hostname, b.hostname);
+        }
+      });
+      return rows;
+    },
+
+    get pagedMembers() {
+      const start = (this.memberPage - 1) * this.memberPageSize;
+      return this.displayedMembers.slice(start, start + this.memberPageSize);
+    },
+
+    get memberTotalPages() {
+      return Math.max(1, Math.ceil(this.displayedMembers.length / this.memberPageSize));
+    },
+
+    get availableSites() {
+      const sites = new Set(this.licenseMembers.map(m => m.dc || '').filter(Boolean));
+      return [...sites].sort();
+    },
+
+    openExportLicenses() {
+      if (!this.selectedLicense) { Portal.toast('Select a license type first.', 'warning'); return; }
+      const self = this;
+      const fields = [
+        { key: 'hostname',     label: 'Hostname',      get: m => m.hostname || m.member_ref || '' },
+        { key: 'ipv4',         label: 'IPv4' },
+        { key: 'dc',           label: 'Site' },
+        { key: 'platform',     label: 'Platform',      get: m => m.host_platform || m.platform || '' },
+        { key: 'status',       label: 'Status' },
+        { key: 'license_type', label: 'License Type',  get: () => self.selectedLicense || '' },
+        { key: '_lic_detail',  label: 'Type Detail' },
+        { key: '_lic_expiry',  label: 'Expiration' },
+        { key: 'expiry_status',label: 'Expiry Status', get: m => self._expiryBucket(m._lic_expiry || '') },
+      ];
+      const date = new Date().toISOString().slice(0, 10);
+      this.openExport(`grid-licenses-${this.selectedLicense}-${date}.csv`, fields, this.displayedMembers);
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block topbar_title %}Global Overview{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm" onclick="loadOverview()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Refresh
+  </button>
+{% endblock %}
+
+{% block content %}
+<div id="overview-content" x-data="overviewData()" x-init="load()">
+  <!-- Stat cards -->
+  <div class="stat-grid">
+    <div class="stat-card">
+      <div class="stat-label">Data Centers</div>
+      <div class="stat-value" x-text="stats.dc_total">—</div>
+      <div class="stat-sub"><span x-text="stats.dc_enabled">0</span> enabled</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Healthy</div>
+      <div class="stat-value ok" x-text="health.healthy">—</div>
+      <div class="stat-sub">data centers</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Degraded</div>
+      <div class="stat-value warn" x-text="health.degraded">—</div>
+      <div class="stat-sub">data centers</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Critical</div>
+      <div class="stat-value fail" x-text="health.critical">—</div>
+      <div class="stat-sub">data centers</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Latest Run</div>
+      <div class="stat-value" :class="stats.latest_status === 'success' ? 'ok' : stats.latest_status === 'failure' ? 'fail' : ''" x-text="stats.latest_status || '—'"></div>
+      <div class="stat-sub" x-text="stats.latest_time"></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Success Rate</div>
+      <div class="stat-value" :class="stats.success_pct >= 80 ? 'ok' : stats.success_pct >= 50 ? 'warn' : 'fail'" x-text="stats.success_pct !== null ? stats.success_pct + '%' : '—'"></div>
+      <div class="stat-sub">across recent runs</div>
+    </div>
+  </div>
+
+  <!-- DC Cards -->
+  <div class="card" style="margin-bottom:24px;">
+    <div class="card-header">
+      Data Centers
+      <span class="badge badge-neutral" x-text="dcs.length + ' DCs'"></span>
+    </div>
+    <div class="card-body">
+      <template x-if="dcs.length === 0 && !loading">
+        <div class="empty-state">
+          <h3>No data centers configured</h3>
+          <p>Import DCs via <code>dns-eyes dc import-all</code></p>
+        </div>
+      </template>
+      <div class="dc-grid">
+        <template x-for="dc in sortedDcs" :key="dc.dc_name">
+          <a :href="'/portal/dc/' + dc.dc_name" class="dc-card"
+             @mouseenter="showHealthTip($event, dc)" @mouseleave="hideHealthTip()">
+            <div class="dc-card-header">
+              <span class="dc-card-name" x-text="dc.dc_name.toUpperCase()"></span>
+              <span class="badge health-link"
+                :class="healthBadgeClass(dc._health)"
+                @click.prevent.stop="window.location='/portal/check-results'"
+                x-text="dc._health || (dc.enabled ? 'active' : 'disabled')"></span>
+            </div>
+            <div class="dc-card-region" x-text="dc.region || 'No region'"></div>
+            <div class="dc-card-stats">
+              <span><strong x-text="dc.role_count"></strong> roles</span>
+              <span><strong x-text="dc.instance_count"></strong> instances</span>
+              <template x-if="dc._checks_total > 0">
+                <span><strong x-text="dc._checks_passed + '/' + dc._checks_total"></strong> checks</span>
+              </template>
+            </div>
+          </a>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent Runs -->
+  <div class="card">
+    <div class="card-header">
+      Recent Runs
+      <a href="/portal/runs" class="btn btn-sm">View all</a>
+    </div>
+    <div class="card-body" style="padding:0;">
+      <template x-if="runs.length === 0 && !loading">
+        <div class="empty-state">
+          <h3>No runs yet</h3>
+          <p>Run <code>dns-eyes verify --dc &lt;dc&gt;</code> to create your first run</p>
+        </div>
+      </template>
+      <table class="data-table" x-show="runs.length > 0">
+        <thead>
+          <tr><th>Status</th><th>DC</th><th>Run ID</th><th>Started</th></tr>
+        </thead>
+        <tbody>
+          <template x-for="run in runs" :key="run.run_id">
+            <tr style="cursor:pointer;" @click="window.location='/portal/run/' + run.run_id">
+              <td><span class="badge" :class="run.status === 'success' ? 'badge-ok' : run.status === 'failure' ? 'badge-fail' : 'badge-warn'" x-text="run.status"></span></td>
+              <td x-text="(run.dc_filter || 'all').toUpperCase()" style="font-weight:600;"></td>
+              <td style="font-family:'JetBrains Mono',monospace; font-size:0.82rem;" x-text="run.run_id.substring(0, 12) + '...'"></td>
+              <td x-text="Portal.formatRelative(run.started_at)" style="color:var(--text-muted);"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div id="health-tip" class="health-tooltip"></div>
+
+<script>
+function overviewData() {
+  const healthOrder = { critical: 0, degraded: 1, unknown: 2, healthy: 3, disabled: 4 };
+  return {
+    loading: true, dcs: [], runs: [], statusMap: {},
+    stats: { dc_total: 0, dc_enabled: 0, latest_status: null, latest_time: "", run_total: 0, success_pct: null },
+    health: { healthy: 0, degraded: 0, critical: 0, unknown: 0, disabled: 0 },
+    get sortedDcs() {
+      return [...this.dcs].sort((a, b) => {
+        const ha = healthOrder[a._health] ?? 5, hb = healthOrder[b._health] ?? 5;
+        if (ha !== hb) return ha - hb;
+        return a.dc_name.localeCompare(b.dc_name);
+      });
+    },
+    healthBadgeClass(h) {
+      if (h === "healthy") return "badge-ok";
+      if (h === "degraded") return "badge-warn";
+      if (h === "critical") return "badge-fail";
+      return "badge-neutral";
+    },
+    showHealthTip, hideHealthTip,
+    async load() {
+      this.loading = true;
+      const [dcResp, runResp, statusResp] = await Promise.all([
+        Portal.apiFetch("/api/dcs?all_dcs=true"),
+        Portal.apiFetch("/api/runs?page_size=10"),
+        Portal.apiFetch("/api/status"),
+      ]);
+      if (statusResp && statusResp.ok) {
+        const sd = await statusResp.json();
+        this.health = { healthy: sd.healthy||0, degraded: sd.degraded||0, critical: sd.critical||0, unknown: sd.unknown||0, disabled: sd.disabled||0 };
+        for (const s of (sd.statuses||[])) this.statusMap[s.dc_name] = s;
+      }
+      if (dcResp && dcResp.ok) {
+        const raw = await dcResp.json();
+        this.dcs = raw.map(dc => {
+          const st = this.statusMap[dc.dc_name];
+          return { ...dc, _health: st ? st.health : (dc.enabled ? "unknown" : "disabled"), _checks_total: st ? st.checks_total : 0, _checks_passed: st ? st.checks_passed : 0, _details: st ? (st.details||{}) : {} };
+        });
+        this.stats.dc_total = this.dcs.length;
+        this.stats.dc_enabled = this.dcs.filter(d => d.enabled).length;
+      }
+      if (runResp && runResp.ok) {
+        const runData = await runResp.json();
+        this.runs = runData.items || runData;
+        if (this.runs.length > 0) {
+          this.stats.latest_status = this.runs[0].status;
+          this.stats.latest_time = Portal.formatRelative(this.runs[0].started_at);
+          const ok = this.runs.filter(r => r.status === "success").length;
+          this.stats.success_pct = Math.round(ok / this.runs.length * 100);
+        }
+      }
+      this.loading = false;
+    },
+  };
+}
+function loadOverview() { document.querySelector("[x-data]")?.__x?.$data?.load(); }
+</script>
+{% endblock %}

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}dns-eyes{% endblock %}</title>
+<style>
+  :root {
+    --bg: #0f172a; --surface: #1e293b; --border: #334155;
+    --text: #e2e8f0; --text-dim: #94a3b8; --text-muted: #64748b;
+    --green: #22c55e; --red: #ef4444; --amber: #f59e0b; --blue: #3b82f6;
+    --green-bg: rgba(34,197,94,.12); --red-bg: rgba(239,68,68,.12);
+    --amber-bg: rgba(245,158,11,.12);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text);
+    margin: 0; padding: 0; line-height: 1.6;
+  }
+  .container { max-width: 1200px; margin: 0 auto; padding: 2rem 1.5rem; }
+  h1, h2, h3 { margin-top: 0; font-weight: 600; }
+  h1 { font-size: 1.75rem; letter-spacing: -0.02em; }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .badge {
+    display: inline-block; padding: 0.15em 0.6em; border-radius: 9999px;
+    font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  .badge-success { background: var(--green-bg); color: var(--green); }
+  .badge-failure { background: var(--red-bg); color: var(--red); }
+  .badge-skipped { background: var(--amber-bg); color: var(--amber); }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 0.75rem; padding: 1.25rem; margin-bottom: 1rem;
+  }
+  .card-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 0.75rem;
+  }
+  .card-header h2 { font-size: 1.1rem; margin: 0; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { padding: 0.5rem 0.75rem; text-align: left; }
+  th { color: var(--text-dim); font-weight: 500; border-bottom: 1px solid var(--border); }
+  td { border-bottom: 1px solid rgba(51,65,85,.4); }
+  tr:last-child td { border-bottom: none; }
+
+  .meta { color: var(--text-muted); font-size: 0.8rem; }
+  .topbar {
+    display: flex; align-items: center; gap: 1rem;
+    padding: 0.75rem 1.5rem; background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar .logo { font-weight: 700; font-size: 1.1rem; letter-spacing: -0.02em; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 0.5rem; padding: 1rem; text-align: center;
+  }
+  .stat-card .value { font-size: 2rem; font-weight: 700; }
+  .stat-card .label { font-size: 0.8rem; color: var(--text-muted); }
+
+  details { margin-bottom: 0.5rem; }
+  summary { cursor: pointer; padding: 0.4rem 0; font-weight: 500; }
+  summary:hover { color: var(--blue); }
+  .detail-text {
+    background: #0d1117; border-radius: 0.375rem; padding: 0.75rem;
+    font-family: "JetBrains Mono", "Fira Code", monospace; font-size: 0.8rem;
+    white-space: pre-wrap; word-break: break-all; color: var(--text-dim);
+    max-height: 20rem; overflow-y: auto; margin-top: 0.25rem;
+  }
+  footer { text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2rem 0 1rem; }
+</style>
+{% block extra_head %}{% endblock %}
+</head>
+<body>
+<div class="topbar">
+  <span class="logo">🔍 dns-eyes</span>
+  {% block nav %}{% endblock %}
+</div>
+<div class="container">
+{% block content %}{% endblock %}
+</div>
+<footer>dns-eyes v{{ version | default("0.1.0") }} — generated {{ now }}</footer>
+</body>
+</html>

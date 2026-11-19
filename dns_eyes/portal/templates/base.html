@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}dns-eyes{% endblock %} — Portal</title>
+  <link rel="icon" type="image/svg+xml" href="/portal/static/favicon.svg">
+  <!-- Third-party assets are vendored under static/vendor/ so the portal loads
+       no external origins: public CDNs are unreachable from some deployments and
+       a strict Content-Security-Policy on the reverse proxy blocks them. -->
+  <link rel="stylesheet" href="/portal/static/vendor/fonts/fonts.css">
+  <link rel="stylesheet" href="/portal/static/css/portal.css?v={{ v }}">
+  <script src="/portal/static/js/portal.js?v={{ v }}"></script>
+  <script src="/portal/static/vendor/htmx/htmx.min.js"></script>
+  <script src="/portal/static/vendor/js-yaml/js-yaml.min.js"></script>
+  <script defer src="/portal/static/vendor/alpine/cdn.min.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% block body %}
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <img src="/portal/static/logo.svg" alt="dns-eyes" style="width:28px;height:28px;">
+        dns-eyes
+      </div>
+      <!-- Every nav entry declares the module (and minimum level) it needs.
+           _applyNavPermissions() below hides the ones the caller lacks; the
+           default is hidden so an unpermitted link never flashes on screen. -->
+      <nav class="sidebar-nav nav-perms-pending">
+        <div class="nav-group-label">MONITORING</div>
+        <a href="/portal/insights" data-module="dashboard" class="nav-item {% if active_page == 'insights' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          Global Insights
+        </a>
+        <a href="/portal/" data-module="dashboard" class="nav-item {% if active_page == 'overview' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Overview
+        </a>
+        <a href="/portal/runs" data-module="runs" class="nav-item {% if active_page == 'runs' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Runs
+        </a>
+        <a href="/portal/job-console" data-module="jobs" class="nav-item {% if active_page == 'job_console' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+          DC Jobs
+        </a>
+        <a href="/portal/probe-console" data-module="jobs" class="nav-item {% if active_page == 'probe_console' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9"/></svg>
+          Probe Jobs
+        </a>
+
+        <div class="nav-group-label">INFRASTRUCTURE</div>
+        <div class="nav-item {% if active_page == 'dcs' %}active{% endif %}" id="sidebar-dc-toggle"
+             data-module="datacenters" data-nav-display="flex"
+             style="cursor:pointer; display:flex; align-items:center; gap:8px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;flex-shrink:0;"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><circle cx="6" cy="6" r="1" fill="currentColor"/><circle cx="6" cy="18" r="1" fill="currentColor"/></svg>
+          <a href="/portal/dcs" style="color:inherit;text-decoration:none;flex:1;">Data Centers</a>
+          <span class="sidebar-dc-chevron chevron open" style="font-size:0.6rem;">&#9654;</span>
+        </div>
+        <div id="sidebar-dc-tree" data-module="datacenters"></div>
+        <a href="/portal/probes" data-module="probes" class="nav-item {% if active_page == 'probes' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"/></svg>
+          Probes
+        </a>
+        <a href="/portal/grid" data-module="grid" class="nav-item {% if active_page == 'grid' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Infoblox Grid
+        </a>
+        <a href="/portal/check-results" data-module="checks" class="nav-item {% if active_page == 'check_results' %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+          Health Checks
+        </a>
+
+        <div class="nav-group-label">ADMIN</div>
+        <a href="/portal/admin" data-module="security" data-level="readonly"
+           class="nav-item {% if active_page == 'admin' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+          Security
+        </a>
+        <a href="/portal/admin/dcs" data-module="datacenters" data-level="admin"
+           class="nav-item {% if active_page == 'admin_dcs' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><circle cx="6" cy="6" r="1" fill="currentColor"/><circle cx="6" cy="18" r="1" fill="currentColor"/></svg>
+          DC Sites
+        </a>
+        <a href="/portal/admin/check-policy" data-module="datacenters" data-level="admin"
+           class="nav-item {% if active_page == 'admin_check_policy' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+          Check Policy
+        </a>
+        <a href="/portal/checks" data-module="checks" data-level="admin"
+           class="nav-item {% if active_page == 'checks' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          Check Definitions
+        </a>
+        <a href="/portal/admin/secrets" data-module="secrets" data-level="admin"
+           class="nav-item {% if active_page == 'admin_secrets' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          Secrets
+        </a>
+        <a href="/portal/admin/config" data-module="config" data-level="admin"
+           class="nav-item {% if active_page == 'admin_config' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12.22 2h-.44a2 2 0 00-2 2v.18a2 2 0 01-1 1.73l-.43.25a2 2 0 01-2 0l-.15-.08a2 2 0 00-2.73.73l-.22.38a2 2 0 00.73 2.73l.15.1a2 2 0 011 1.72v.51a2 2 0 01-1 1.74l-.15.09a2 2 0 00-.73 2.73l.22.38a2 2 0 002.73.73l.15-.08a2 2 0 012 0l.43.25a2 2 0 011 1.73V20a2 2 0 002 2h.44a2 2 0 002-2v-.18a2 2 0 011-1.73l.43-.25a2 2 0 012 0l.15.08a2 2 0 002.73-.73l.22-.39a2 2 0 00-.73-2.73l-.15-.08a2 2 0 01-1-1.74v-.5a2 2 0 011-1.74l.15-.09a2 2 0 00.73-2.73l-.22-.38a2 2 0 00-2.73-.73l-.15.08a2 2 0 01-2 0l-.43-.25a2 2 0 01-1-1.73V4a2 2 0 00-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          Configuration
+        </a>
+        <a href="/portal/admin/backup" data-module="backup" data-level="admin"
+           class="nav-item {% if active_page == 'admin_backup' %}active{% endif %}" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Backup
+        </a>
+      </nav>
+    </aside>
+
+    <!-- Main content -->
+    <div class="main-content">
+      <header class="topbar">
+        <div class="topbar-title">{% block topbar_title %}{% endblock %}</div>
+        <div class="topbar-actions">
+          {% block topbar_actions %}{% endblock %}
+          <div class="spinner htmx-indicator" id="global-spinner"></div>
+          <!-- User session widget -->
+          <div class="topbar-user-wrap" id="topbar-user"></div>
+        </div>
+      </header>
+      <main class="page-body">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <style>
+    /* Hidden until permissions resolve, so a link the caller cannot open
+       never flashes on screen. */
+    .sidebar-nav.nav-perms-pending [data-module],
+    .sidebar-nav.nav-perms-pending [data-module-any] { display: none !important; }
+    .dc-tree-region {
+      padding: 0 0 0 16px;
+    }
+    .dc-tree-region-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px 4px 20px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .dc-tree-region-label:hover { color: var(--text-muted); }
+    .dc-tree-region-label .chevron {
+      display: inline-block;
+      transition: transform 0.15s;
+      font-size: 0.6rem;
+    }
+    .dc-tree-region-label .chevron.open { transform: rotate(90deg); }
+    .dc-tree-dc {
+      display: block;
+      padding: 3px 12px 3px 36px;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-decoration: none;
+      border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dc-tree-dc:hover { color: var(--text); background: var(--bg-hover); }
+    .dc-tree-dc .dc-health-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .dc-health-dot.healthy { background: var(--success); }
+    .dc-health-dot.degraded { background: var(--warning); }
+    .dc-health-dot.critical { background: var(--danger); }
+    .dc-health-dot.unknown { background: var(--text-dim); }
+    .dc-health-dot.disabled { background: var(--text-dim); opacity: 0.4; }
+  </style>
+  <script>
+    const _SIDEBAR_SCROLL_KEY = "dns_eyes_sidebar_scroll";
+
+    document.addEventListener("DOMContentLoaded", () => {
+      const loginRequired = {{ login_required|default(true)|tojson }};
+      Portal.loginRequired = loginRequired;
+      if (loginRequired && !Portal.isLoggedIn()) {
+        window.location.href = "/portal/login";
+        return;
+      }
+      _applyNavPermissions();
+      const topbarUser = document.getElementById("topbar-user");
+
+      function _renderTopbarLoggedOut() {
+        if (!topbarUser) return;
+        topbarUser.innerHTML = '<a href="/portal/login" class="btn btn-sm">Login</a>';
+      }
+
+      function _renderTopbarLoggedIn(displayName, role) {
+        if (!topbarUser) return;
+        const roleLabel = (role || "viewer").toUpperCase();
+        const dn = _escHtml(displayName || role || "user");
+        topbarUser.innerHTML = `
+          <button class="topbar-user-btn" id="topbar-user-btn" aria-haspopup="true" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+              <circle cx="12" cy="7" r="4"/>
+            </svg>
+            <span class="topbar-user-name" id="topbar-username">${dn}</span>
+          </button>
+          <div class="topbar-user-menu" id="topbar-user-menu" role="menu">
+            <div class="topbar-user-menu-header">
+              <strong id="topbar-menu-name">${dn}</strong>
+              <span id="topbar-menu-role">${_escHtml(roleLabel)}</span>
+            </div>
+            <a href="/portal/profile" role="menuitem">Profile</a>
+            <a href="/portal/api-docs" role="menuitem">API Docs</a>
+            <a href="#" class="danger" role="menuitem"
+               onclick="Portal.clearAuth(); window.location='/portal/login'; return false;">Logout</a>
+          </div>`;
+        const btn = document.getElementById("topbar-user-btn");
+        const menu = document.getElementById("topbar-user-menu");
+        if (btn && menu) {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const isOpen = menu.classList.toggle("open");
+            btn.setAttribute("aria-expanded", String(isOpen));
+          });
+          document.addEventListener("click", () => {
+            menu.classList.remove("open");
+            btn.setAttribute("aria-expanded", "false");
+          });
+        }
+      }
+
+      if (Portal.isLoggedIn()) {
+        // Optimistically render with role from token while we fetch actual name
+        _renderTopbarLoggedIn(Portal.getRole(), Portal.getRole());
+        (async () => {
+          let label = Portal.getRole();
+          let role = label;
+          try {
+            const meResp = await Portal.apiFetch("/api/auth/me");
+            if (meResp && meResp.ok) {
+              const me = await meResp.json();
+              label = me.display_name || me.username || me.email || label;
+              role = me.role || role;
+            } else if (meResp && meResp.status === 401) {
+              // Session expired (loginRequired=false path)
+              Portal.clearAuth();
+              _renderTopbarLoggedOut();
+              return;
+            }
+            // SSO accounts carry a placeholder global role ("viewer"); their
+            // real access is the union of the roles their IdP groups map to.
+            // Show those instead so the menu never implies a demotion.
+            const perms = await Portal.loadPermissions();
+            if (perms && perms.auth_source === "sso") {
+              role = (perms.roles && perms.roles.length)
+                ? perms.roles.join(", ")
+                : "no roles matched";
+            }
+          } catch (_) {}
+          // Update topbar with resolved name
+          _renderTopbarLoggedIn(label, role);
+        })();
+      } else {
+        _renderTopbarLoggedOut();
+      }
+
+      _loadSidebarDcTree();
+
+      const sidebarNav = document.querySelector(".sidebar-nav");
+      if (sidebarNav) {
+        try {
+          const saved = sessionStorage.getItem(_SIDEBAR_SCROLL_KEY);
+          if (saved) sidebarNav.scrollTop = parseInt(saved, 10) || 0;
+        } catch (_) {}
+      }
+
+      window.addEventListener("beforeunload", () => {
+        const nav = document.querySelector(".sidebar-nav");
+        if (nav) {
+          try { sessionStorage.setItem(_SIDEBAR_SCROLL_KEY, String(nav.scrollTop)); } catch (_) {}
+        }
+      });
+
+      document.addEventListener("click", (e) => {
+        const link = e.target.closest("a[href]");
+        if (!link) return;
+        const sidebar = document.getElementById("sidebar");
+        if (sidebar && sidebar.contains(link)) {
+          const nav = document.querySelector(".sidebar-nav");
+          if (nav) {
+            try { sessionStorage.setItem(_SIDEBAR_SCROLL_KEY, String(nav.scrollTop)); } catch (_) {}
+          }
+        }
+      }, true);
+
+      const dcToggle = document.getElementById("sidebar-dc-toggle");
+      if (dcToggle) {
+        const chevron = dcToggle.querySelector(".sidebar-dc-chevron");
+        if (chevron) {
+          chevron.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const tree = document.getElementById("sidebar-dc-tree");
+            if (!tree) return;
+            const hidden = tree.style.display === "none";
+            tree.style.display = hidden ? "" : "none";
+            chevron.classList.toggle("open", hidden);
+            _saveDcTreeState();
+          });
+        }
+      }
+    });
+
+    /** Show only the nav entries the caller has access to, then drop any
+     *  group label left with nothing under it.
+     *
+     *  Runs twice: once from the synchronously hydrated cache (so navigating
+     *  between pages doesn't flicker) and again once the fresh permissions
+     *  land, which is what picks up a role change without a re-login. */
+    async function _applyNavPermissions() {
+      const nav = document.querySelector(".sidebar-nav");
+      const reveal = () => nav && nav.classList.remove("nav-perms-pending");
+      if (!Portal.isLoggedIn()) {
+        reveal();
+        return;
+      }
+      const render = () => {
+        reveal();
+        document.querySelectorAll(".sidebar-nav [data-module], .sidebar-nav [data-module-any]").forEach(el => {
+          const modules = el.dataset.moduleAny
+            ? el.dataset.moduleAny.split(",").map(m => m.trim()).filter(Boolean)
+            : [el.dataset.module];
+          const ok = modules.some(module => Portal.can(module, el.dataset.level || "readonly"));
+          el.style.display = ok ? (el.dataset.navDisplay || "") : "none";
+        });
+        // A label owns every sibling up to the next label.
+        if (!nav) return;
+        let label = null;
+        let visible = 0;
+        const flush = () => { if (label) label.style.display = visible ? "" : "none"; };
+        for (const el of nav.children) {
+          if (el.classList.contains("nav-group-label")) {
+            flush();
+            label = el;
+            visible = 0;
+          } else if (el.style.display !== "none" && el.id !== "sidebar-dc-tree") {
+            visible += 1;
+          }
+        }
+        flush();
+      };
+      if (Portal._permissions) render();
+      const perms = await Portal.loadPermissions({ force: true });
+      // A failed fetch leaves the markup's own defaults in place rather than
+      // an empty sidebar; the server rejects anything unauthorized anyway.
+      if (perms) render(); else reveal();
+    }
+
+    const _DC_TREE_KEY = "dns_eyes_dc_tree_state";
+
+    function _saveDcTreeState() {
+      const container = document.getElementById("sidebar-dc-tree");
+      if (!container) return;
+      const state = { _tree_hidden: container.style.display === "none", regions: {} };
+      container.querySelectorAll(".dc-tree-region-label").forEach(label => {
+        const targetId = label.getAttribute("data-target");
+        const items = document.getElementById(targetId);
+        if (targetId && items) state.regions[targetId] = items.style.display !== "none";
+      });
+      try { sessionStorage.setItem(_DC_TREE_KEY, JSON.stringify(state)); } catch (_) {}
+    }
+
+    function _restoreDcTreeState() {
+      let state;
+      try { state = JSON.parse(sessionStorage.getItem(_DC_TREE_KEY)); } catch (_) { return; }
+      if (!state) return;
+      const container = document.getElementById("sidebar-dc-tree");
+      if (!container) return;
+      if (state._tree_hidden) {
+        container.style.display = "none";
+        const dcToggle = document.getElementById("sidebar-dc-toggle");
+        const chevron = dcToggle && dcToggle.querySelector(".sidebar-dc-chevron");
+        if (chevron) chevron.classList.remove("open");
+      }
+      for (const [id, open] of Object.entries(state.regions || {})) {
+        const items = document.getElementById(id);
+        if (!items) continue;
+        const parent = items.previousElementSibling;
+        const chevron = parent && parent.querySelector(".chevron");
+        if (open) {
+          items.style.display = "";
+          if (chevron) chevron.classList.add("open");
+        } else {
+          items.style.display = "none";
+          if (chevron) chevron.classList.remove("open");
+        }
+      }
+    }
+
+    async function _loadSidebarDcTree() {
+      const container = document.getElementById("sidebar-dc-tree");
+      if (!container) return;
+      try {
+        const [dcResp, statusResp] = await Promise.all([
+          Portal.apiFetch("/api/dcs?all_dcs=true"),
+          Portal.apiFetch("/api/status"),
+        ]);
+        if (!dcResp || !dcResp.ok) return;
+        const dcs = await dcResp.json();
+        const statusMap = {};
+        if (statusResp && statusResp.ok) {
+          const sd = await statusResp.json();
+          for (const s of (sd.statuses || [])) statusMap[s.dc_name] = s;
+        }
+
+        const groups = {};
+        for (const dc of dcs) {
+          if (!dc.enabled) continue;
+          const r = dc.region || "Other";
+          if (!groups[r]) groups[r] = [];
+          const st = statusMap[dc.dc_name];
+          groups[r].push({ name: dc.dc_name, health: st ? st.health : "unknown" });
+        }
+
+        let html = "";
+        for (const region of Object.keys(groups).sort()) {
+          const id = "dc-tree-" + region.replace(/[^a-zA-Z0-9]/g, "_");
+          html += '<div class="dc-tree-region">';
+          html += '<div class="dc-tree-region-label" data-target="' + id + '">';
+          html += '<span class="chevron open">&#9654;</span> ' + _escHtml(region);
+          html += '</div>';
+          html += '<div class="dc-tree-items" id="' + id + '">';
+          for (const dc of groups[region].sort((a, b) => a.name.localeCompare(b.name))) {
+            html += '<a class="dc-tree-dc" href="/portal/dc/' + encodeURIComponent(dc.name) + '">';
+            html += '<span class="dc-health-dot ' + _escHtml(dc.health) + '"></span>';
+            html += _escHtml(dc.name.toUpperCase());
+            html += '</a>';
+          }
+          html += '</div></div>';
+        }
+        container.innerHTML = html;
+
+        _restoreDcTreeState();
+
+        container.querySelectorAll(".dc-tree-region-label").forEach(label => {
+          label.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const targetId = label.getAttribute("data-target");
+            const items = document.getElementById(targetId);
+            if (!items) return;
+            const chevron = label.querySelector(".chevron");
+            if (items.style.display === "none") {
+              items.style.display = "";
+              if (chevron) chevron.classList.add("open");
+            } else {
+              items.style.display = "none";
+              if (chevron) chevron.classList.remove("open");
+            }
+            _saveDcTreeState();
+          });
+        });
+      } catch (e) {
+        // sidebar tree is non-critical
+      }
+    }
+
+    function _escHtml(s) {
+      const d = document.createElement("div");
+      d.textContent = s;
+      return d.innerHTML;
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+  {% endblock %}
+</body>
+</html>

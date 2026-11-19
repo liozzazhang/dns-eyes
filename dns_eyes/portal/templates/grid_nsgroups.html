@@ -1,0 +1,477 @@
+{% extends "base.html" %}
+{% block title %}NS Groups{% endblock %}
+{% block topbar_title %}Nameserver Groups{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/grid" class="btn btn-sm">&larr; Grid Overview</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-page-sync', {scope: 'nsgroups'})">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Sync
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .nsg-layout {
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .nsg-sidebar {
+    overflow: hidden;
+    position: sticky;
+    top: 72px;
+  }
+  .nsg-sidebar-body {
+    padding: 0;
+    max-height: calc(100vh - 180px);
+    overflow-y: auto;
+  }
+  .nsg-table {
+    table-layout: fixed;
+  }
+  .nsg-table td:first-child,
+  .nsg-table th:first-child {
+    width: 52%;
+  }
+  .nsg-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .8rem;
+  }
+  /* member type badges */
+  .mt-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-size: .72rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .mt-grid_primary        { background: rgba(88,166,255,.12);  color: #58a6ff; }
+  .mt-grid_secondary      { background: rgba(63,185,80,.12);   color: #3fb950; }
+  .mt-external_primary    { background: rgba(210,153,34,.12);  color: #d29922; }
+  .mt-external_secondary  { background: rgba(248,81,73,.12);   color: #f85149; }
+  .mt-stub_member         { background: rgba(163,113,247,.12); color: #a371f7; }
+  .mt-forwarding_server   { background: rgba(139,148,158,.12); color: #8b949e; }
+  .mt-external_server     { background: rgba(139,148,158,.12); color: #8b949e; }
+  .mt-unknown           { background: rgba(139,148,158,.10); color: #8b949e; font-style: italic; }
+  /* stealth / lead icons */
+  .nsg-flag { font-size: .72rem; padding: 1px 5px; border-radius: 4px; }
+  .nsg-flag-stealth { background: rgba(210,153,34,.12); color: #d29922; }
+  .nsg-flag-lead    { background: rgba(63,185,80,.12);  color: #3fb950; }
+  .nsg-flag-tsig    { background: rgba(163,113,247,.12); color: #a371f7; font-family:'JetBrains Mono',monospace; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridNsGroups()" @grid-page-sync.window="syncSection($event.detail.scope)">
+
+  <div class="snapshot-bar" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted);">
+      <span>Viewing snapshot</span>
+      <span class="snap-id" x-text="selectedSnapshotId || 'latest'"></span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="color:var(--text-muted); font-size:.82rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="selectedSnapshotId !== _loadedSnapshotId && changeSnapshot()" style="min-width:280px; max-width:380px;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  <div class="nsg-layout">
+
+    {# left: group list #}
+    <div class="card nsg-sidebar" id="groups-panel">
+      <div class="card-header" style="display:flex; align-items:center; justify-content:space-between;">
+        <span>
+          NS Groups
+          <span style="font-weight:normal; color:var(--text-muted); margin-left:6px; font-size:.8rem;" x-text="'(' + filteredGroups.length + ' / ' + groups.length + ')'"></span>
+        </span>
+        <button class="btn btn-sm" @click="openExportNsGroups()" title="Export group list to CSV" style="font-size:.75rem; padding:2px 8px;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          CSV
+        </button>
+      </div>
+      <div class="card-body nsg-sidebar-body">
+        <input
+          type="text"
+          class="input"
+          placeholder="Filter groups…"
+          x-model.debounce.300ms="groupSearch"
+          style="margin:8px 12px; width:calc(100% - 24px); box-sizing:border-box;"
+        >
+        <table class="data-table nsg-table">
+          <thead><tr><th>Group Name</th><th>Type</th><th style="text-align:right;">Members</th></tr></thead>
+          <tbody>
+            <template x-for="row in filteredGroups" :key="row.group_name">
+              <tr
+                :id="'group-' + row.group_name"
+                style="cursor:pointer;"
+                :class="selectedGroup === row.group_name ? 'row-active' : ''"
+                @click="selectGroup(row.group_name)"
+              >
+                <td><span class="nsg-name" :title="row.group_name" x-text="row.group_name"></span></td>
+                <td>
+                  <span
+                    style="font-size:.75rem; padding:1px 7px; border-radius:4px;"
+                    :style="groupTypeBadge(row.group_type)"
+                    x-text="groupTypeLabel(row.group_type)">
+                  </span>
+                </td>
+                <td style="text-align:right;" x-text="row.member_count"></td>
+              </tr>
+            </template>
+            <tr x-show="filteredGroups.length === 0">
+              <td colspan="3" style="color:var(--text-muted); padding:20px; text-align:center;">No groups found.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# right: group members #}
+    <div>
+      <div class="card" x-show="!selectedGroup" style="padding:32px; text-align:center; color:var(--text-muted); font-size:.9rem;">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:10px; opacity:.35;"><circle cx="12" cy="5" r="3"/><line x1="12" y1="8" x2="12" y2="11"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="6.7" y1="17.3" x2="10" y2="13"/><line x1="17.3" y1="17.3" x2="14" y2="13"/></svg>
+        <div>Select a group to see its members.</div>
+      </div>
+
+      <div class="card" x-show="selectedGroup">
+        <div class="card-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <span>
+            <strong x-text="selectedGroup"></strong>
+            <span style="font-weight:normal; color:var(--text-muted); margin-left:6px;"
+              x-text="'(' + displayedMembers.length + (memberSearch || memberTypeFilter ? ' / ' + groupMembers.length : '') + ' members)'"></span>
+          </span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select class="input" x-model="memberTypeFilter" style="max-width:170px; font-size:.82rem;">
+              <option value="">All Types</option>
+              <template x-for="t in uniqueMemberTypes" :key="t">
+                <option :value="t" x-text="memberTypeLabel(t)"></option>
+              </template>
+            </select>
+            <input
+              type="text"
+              class="input"
+              placeholder="Filter members…"
+              x-model.debounce.250ms="memberSearch"
+              style="max-width:200px;"
+            >
+            <button class="btn btn-sm" @click="openExportNsGroups()" title="Export current group members to CSV">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Export
+            </button>
+            <button @click="selectedGroup = null; groupMembers = []; memberSearch = ''; memberTypeFilter = ''"
+              style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:1.2rem;">&times;</button>
+          </div>
+        </div>
+
+        <div class="card-body" style="padding:0; overflow-x:auto;">
+          <div x-show="membersLoading" style="padding:24px; text-align:center; color:var(--text-muted);">Loading…</div>
+          <table class="data-table" x-show="!membersLoading" style="min-width:600px;">
+            <thead>
+              <tr>
+                <th style="min-width:190px;">Name</th>
+                <th style="min-width:110px;">IPv4</th>
+                <th style="min-width:110px;">IPv6</th>
+                <th style="min-width:130px;">Type</th>
+                <th style="min-width:80px;">Stealth</th>
+                <th x-show="hasLeadCol" style="min-width:90px;">Lead Sec.</th>
+                <th x-show="hasTsigCol">TSIG</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="m in displayedMembers" :key="m.name">
+                <tr>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;">
+                    <a
+                      :href="'/portal/grid/members?member=' + encodeURIComponent(m.name)"
+                      style="color:var(--accent); text-decoration:none;"
+                      x-text="m.name"
+                    ></a>
+                  </td>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:.8rem; color:var(--text-muted);" x-text="m.ipv4 || '—'"></td>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:.8rem; color:var(--text-muted);" x-text="m.ipv6 || '—'"></td>
+                  <td>
+                    <template x-if="effectiveMemberType(m)">
+                      <span class="mt-badge" :class="'mt-' + effectiveMemberType(m)"
+                        x-text="memberTypeLabel(effectiveMemberType(m))"></span>
+                    </template>
+                    <template x-if="!effectiveMemberType(m)">
+                      <span style="color:var(--text-muted); font-size:.8rem;" title="Resync to populate type">—</span>
+                    </template>
+                  </td>
+                  <td>
+                    <template x-if="m.stealth">
+                      <span class="nsg-flag nsg-flag-stealth">Stealth</span>
+                    </template>
+                    <template x-if="!m.stealth">
+                      <span style="color:var(--text-muted); font-size:.8rem;">—</span>
+                    </template>
+                  </td>
+                  <td x-show="hasLeadCol">
+                    <template x-if="m.lead">
+                      <span class="nsg-flag nsg-flag-lead">Lead</span>
+                    </template>
+                    <template x-if="!m.lead">
+                      <span style="color:var(--text-muted); font-size:.8rem;">—</span>
+                    </template>
+                  </td>
+                  <td x-show="hasTsigCol">
+                    <template x-if="m.tsig_key_name">
+                      <span class="nsg-flag nsg-flag-tsig" :title="m.tsig_key_name" x-text="m.tsig_key_name"></span>
+                    </template>
+                    <template x-if="!m.tsig_key_name">
+                      <span style="color:var(--text-muted); font-size:.8rem;">—</span>
+                    </template>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="displayedMembers.length === 0 && !membersLoading">
+                <td :colspan="5 + (hasLeadCol ? 1 : 0) + (hasTsigCol ? 1 : 0)"
+                    style="color:var(--text-muted); text-align:center; padding:20px;">
+                  <template x-if="memberSearch || memberTypeFilter"><span>No members match the filter.</span></template>
+                  <template x-if="!memberSearch && !memberTypeFilter"><span>No members in this group.</span></template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  {# ── Export Modal (shared: group list or member list) ── #}
+  <div x-show="exportOpen" class="exp-modal-backdrop" @click.self="exportOpen = false" x-cloak style="display:none;">
+    <div class="exp-modal-dialog">
+      <div class="exp-modal-header">
+        <span x-text="selectedGroup ? 'Export NS Group Members CSV' : 'Export NS Groups CSV'"></span>
+        <button class="exp-modal-close" @click="exportOpen = false">&times;</button>
+      </div>
+      <div class="exp-modal-body">
+        <div class="exp-modal-meta">
+          <span><strong x-text="_exportRows.length"></strong> rows · <span x-text="exportSelectedCount()"></span> fields selected</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" @click="exportToggleAll(true)">All</button>
+            <button class="btn btn-sm" @click="exportToggleAll(false)">None</button>
+          </div>
+        </div>
+        <div class="exp-fields-grid">
+          <template x-for="f in exportFields" :key="f.key">
+            <label class="exp-field-label">
+              <input type="checkbox" x-model="f.selected">
+              <span x-text="f.label"></span>
+            </label>
+          </template>
+        </div>
+      </div>
+      <div class="exp-modal-footer">
+        <button class="btn" @click="exportOpen = false">Cancel</button>
+        <button class="btn btn-primary" @click="doExport()" :disabled="exportNoneSelected() || _exporting">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span x-text="_exporting ? 'Preparing…' : 'Download CSV'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- row-active defined in portal.css -->
+
+<script>
+function gridNsGroups() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    ...Portal.exportMixin(),
+    _loadedSnapshotId: null,
+    groups: [],
+    groupSearch: "",
+    memberSearch: "",
+    memberTypeFilter: "",
+    selectedGroup: null,
+    groupMembers: [],   // list of GridNsGroupMemberDetail objects
+    membersLoading: false,
+
+    get filteredGroups() {
+      const q = this.groupSearch.toLowerCase().trim();
+      return q ? this.groups.filter(g => g.group_name.toLowerCase().includes(q)) : this.groups;
+    },
+
+    // Unique member types in the currently loaded group (for the type filter dropdown)
+    get uniqueMemberTypes() {
+      const seen = new Set();
+      for (const m of this.groupMembers) {
+        const t = this.effectiveMemberType(m);
+        if (t) seen.add(t);
+      }
+      return Array.from(seen).sort();
+    },
+
+    // Whether ANY member in the current group has lead=true
+    get hasLeadCol() {
+      return this.groupMembers.some(m => m.lead);
+    },
+
+    // Whether ANY member in the current group has a TSIG key name
+    get hasTsigCol() {
+      return this.groupMembers.some(m => m.tsig_key_name);
+    },
+
+    get displayedMembers() {
+      let list = this.groupMembers;
+      if (this.memberTypeFilter) {
+        list = list.filter(m => this.effectiveMemberType(m) === this.memberTypeFilter);
+      }
+      const q = this.memberSearch.toLowerCase().trim();
+      if (q) {
+        list = list.filter(m =>
+          (m.name || "").toLowerCase().includes(q) ||
+          (m.ipv4 || "").includes(q) ||
+          (m.ipv6 || "").includes(q) ||
+          (m.dc || "").toLowerCase().includes(q)
+        );
+      }
+      return list;
+    },
+
+    // Return the effective member_type string for display.
+    // For non-authoritative groups with stale data (member_type=""), infer from group_type.
+    // For authoritative groups with stale data, return "" so we show "—" + tooltip.
+    effectiveMemberType(m) {
+      if (m.member_type) return m.member_type;
+      // Infer from group_type for single-role group types
+      const infer = {
+        stubmember:       "stub_member",
+        forwardingmember: "forwarding_server",
+        forwardstubserver:"external_server",
+        delegation:       "delegate_to",
+      };
+      return infer[(m.group_type || "").toLowerCase()] || "";
+    },
+
+    memberTypeLabel(type) {
+      const map = {
+        grid_primary:       "Grid Primary",
+        grid_secondary:     "Grid Secondary",
+        external_primary:   "Ext Primary",
+        external_secondary: "Ext Secondary",
+        stub_member:        "Stub Member",
+        forwarding_server:  "Forwarding",
+        external_server:    "External",
+        delegate_to:        "Delegate To",
+      };
+      return map[(type || "").toLowerCase()] || type || "";
+    },
+
+    groupTypeLabel(type) {
+      const map = {
+        authoritative:    "Authoritative",
+        stubmember:       "Stub Member",
+        forwardingmember: "Forwarding Member",
+        delegation:       "Delegation",
+      };
+      return map[(type || "").toLowerCase()] || type || "Authoritative";
+    },
+
+    groupTypeBadge(type) {
+      const t = (type || "authoritative").toLowerCase();
+      const styles = {
+        authoritative:    "background:rgba(88,166,255,.12); color:#58a6ff;",
+        stubmember:       "background:rgba(210,153,34,.12); color:#d29922;",
+        forwardingmember: "background:rgba(248,81,73,.12); color:#f85149;",
+        delegation:       "background:rgba(163,113,247,.12); color:#a371f7;",
+      };
+      return styles[t] || "background:rgba(88,166,255,.08); color:#58a6ff;";
+    },
+
+    async init() {
+      await this.initSnapshotPicker();
+      await this.load();
+      // apply preselect once, after initial load is done
+      const preselect = new URLSearchParams(window.location.search).get('group');
+      if (preselect) {
+        const matched = this.groups.find(
+          g => g.group_name === preselect ||
+               g.group_name.toLowerCase() === preselect.toLowerCase()
+        );
+        if (matched) {
+          await this.selectGroup(matched.group_name);
+          setTimeout(() => {
+            const el = document.getElementById('group-' + matched.group_name);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 80);
+        }
+      }
+    },
+
+    async load() {
+      this.selectedGroup = null;
+      this.groupMembers = [];
+      this.memberSearch = "";
+      this.memberTypeFilter = "";
+      const nsgResp = await Portal.apiFetch(this.gridApi("/api/grid/nsgroups/summary"));
+      if (nsgResp && nsgResp.ok) this.groups = await nsgResp.json();
+      this._loadedSnapshotId = this.selectedSnapshotId;
+    },
+
+    async selectGroup(name) {
+      if (this.selectedGroup === name) {
+        this.selectedGroup = null;
+        this.groupMembers = [];
+        this.memberSearch = "";
+        this.memberTypeFilter = "";
+        return;
+      }
+      this.selectedGroup = name;
+      this.memberSearch = "";
+      this.memberTypeFilter = "";
+      this.membersLoading = true;
+      try {
+        const resp = await Portal.apiFetch(this.gridApi(`/api/grid/nsgroups/${encodeURIComponent(name)}/members`));
+        if (resp && resp.ok) this.groupMembers = await resp.json();
+        else this.groupMembers = [];
+      } catch (_) { this.groupMembers = []; }
+      this.membersLoading = false;
+    },
+
+    openExportNsGroups() {
+      const self = this;
+      const date = new Date().toISOString().slice(0, 10);
+      if (this.selectedGroup) {
+        const fields = [
+          { key: 'group',       label: 'Group',          get: () => self.selectedGroup },
+          { key: 'group_type',  label: 'Group Type',     get: m => m.group_type || '' },
+          { key: 'name',        label: 'Member Name' },
+          { key: 'member_type', label: 'Member Type',    get: m => self.effectiveMemberType(m) },
+          { key: 'ipv4',        label: 'IPv4' },
+          { key: 'ipv6',        label: 'IPv6' },
+          { key: 'dc',          label: 'Site' },
+          { key: 'platform',    label: 'Platform' },
+          { key: 'ha_status',   label: 'HA Status' },
+          { key: 'stealth',     label: 'Stealth',        get: m => m.stealth ? 'Yes' : 'No' },
+          { key: 'lead',        label: 'Lead Secondary', get: m => m.lead ? 'Yes' : 'No' },
+          { key: 'tsig_key_name', label: 'TSIG Key' },
+        ];
+        this.openExport(`nsgroup-${this.selectedGroup}-${date}.csv`, fields, this.displayedMembers);
+      } else {
+        const fields = [
+          { key: 'group_name',   label: 'Group Name' },
+          { key: 'group_type',   label: 'Group Type' },
+          { key: 'member_count', label: 'Member Count' },
+        ];
+        this.openExport(`nsgroups-${date}.csv`, fields, this.filteredGroups);
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

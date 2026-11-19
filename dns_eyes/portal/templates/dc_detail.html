@@ -1,0 +1,399 @@
+{% extends "base.html" %}
+{% block title %}DC: {{ dc_name }}{% endblock %}
+{% block topbar_title %}{{ dc_name | upper }}{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/dcs" class="btn btn-sm">&larr; All DCs</a>
+{% endblock %}
+
+{% block head %}
+<style>
+  .config-section { margin-bottom: 8px; }
+  .config-label { font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+  .config-value { font-family: 'JetBrains Mono', monospace; font-size: 0.82rem; color: var(--text); }
+  .config-list { list-style: none; padding: 0; margin: 0; }
+  .config-list li {
+    padding: 4px 10px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    margin-bottom: 3px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+  }
+  .ip-tag {
+    display: inline-block;
+    padding: 2px 10px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    margin: 2px 4px 2px 0;
+  }
+  .feature-tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 0.78rem;
+    font-weight: 500;
+    margin: 2px 4px 2px 0;
+  }
+  .feature-tag.infoblox { background: rgba(88,166,255,0.12); color: #58a6ff; }
+  .feature-tag.probe { background: rgba(210,153,34,0.12); color: #d29922; }
+  .feature-tag.other { background: var(--bg-hover); color: var(--text-muted); }
+  .role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 16px; }
+  .instance-mini {
+    padding: 12px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .instance-mini-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .instance-mini-name { font-weight: 700; font-size: 0.95rem; }
+  .query-item {
+    padding: 6px 10px;
+    background: var(--bg-deep);
+    border-left: 3px solid var(--accent);
+    margin-bottom: 4px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    border-radius: 0 4px 4px 0;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="dcDetail('{{ dc_name }}')" x-init="load()">
+  <template x-if="loading">
+    <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+  </template>
+
+  <template x-if="!loading && !dc">
+    <div class="empty-state">
+      <h3>DC not found</h3>
+      <p><a href="/portal/dcs">Back to data centers</a></p>
+    </div>
+  </template>
+
+  <template x-if="!loading && dc">
+    <div>
+      <!-- Header cards -->
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-label">Region</div>
+          <div style="font-size:1.2rem; font-weight:700;" x-text="dc.region || 'N/A'"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Status</div>
+          <span class="badge" :class="dc.enabled ? 'badge-ok' : 'badge-neutral'"
+            x-text="dc.enabled ? 'Active' : 'Disabled'" style="font-size:0.88rem;"></span>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Health</div>
+          <span class="badge health-link"
+            :class="{
+              'badge-ok': health?.health === 'healthy',
+              'badge-warn': health?.health === 'degraded',
+              'badge-fail': health?.health === 'critical',
+              'badge-neutral': !health || health.health === 'unknown' || health.health === 'disabled'
+            }"
+            @click="window.location='/portal/check-results'"
+            x-text="health?.health || 'unknown'" style="font-size:0.88rem; cursor:pointer;"></span>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Roles</div>
+          <div style="font-size:1.2rem; font-weight:700;" x-text="Object.keys(dc.roles || {}).length"></div>
+          <div class="stat-sub" x-text="Object.keys(dc.roles || {}).map(r => r.toUpperCase()).join(', ')"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Instances</div>
+          <div style="font-size:1.2rem; font-weight:700;" x-text="totalInstances()"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Probe Regions</div>
+          <div style="font-size:0.9rem; font-weight:600;"
+            x-text="dc.probes && dc.probes.length ? dc.probes.join(', ') : 'N/A'"></div>
+        </div>
+      </div>
+
+      <!-- Roles detail -->
+      <template x-for="(roleData, roleName) in dc.roles" :key="roleName">
+        <div class="card" style="margin-bottom:20px;">
+          <div class="card-header">
+            <span style="font-size:1.05rem;">
+              Role: <strong x-text="roleName.toUpperCase()"></strong>
+            </span>
+            <span class="badge badge-neutral"
+              x-text="(roleData.instances ? roleData.instances.length : 0) + ' instances'"></span>
+          </div>
+          <div class="card-body">
+            <!-- Features -->
+            <div class="config-section" style="margin-bottom:16px;">
+              <div class="config-label">Features / Checks</div>
+              <div style="margin-top:6px;">
+                <template x-for="feat in (roleData.checks || [])" :key="feat">
+                  <span class="feature-tag"
+                    :class="feat.startsWith('infoblox_') ? 'infoblox' : (feat.startsWith('probe_') ? 'probe' : 'other')"
+                    x-text="feat"></span>
+                </template>
+                <span x-show="!roleData.checks || roleData.checks.length === 0"
+                  style="color:var(--text-dim); font-size:0.85rem;">No checks defined for this role.</span>
+              </div>
+              <!-- Feature → option mapping -->
+              <template x-if="roleData.options && Object.keys(roleData.options).length > 0">
+                <div style="margin-top:8px;">
+                  <template x-for="(opts, featName) in roleData.options" :key="featName">
+                    <div style="margin-top:4px; padding:6px 10px; background:var(--bg-deep); border-radius:var(--radius); border-left:3px solid var(--accent);">
+                      <span class="feature-tag probe" style="font-size:0.72rem;" x-text="featName"></span>
+                      <span style="color:var(--text-dim); font-size:0.72rem; margin-left:4px;">options:</span>
+                      <!-- Scalar value (e.g. bgp_family: 'ipv4') — show directly -->
+                      <template x-if="opts === null || typeof opts !== 'object' || Array.isArray(opts)">
+                        <div style="margin-left:16px; font-size:0.78rem; color:var(--text-muted);">
+                          <span x-text="Array.isArray(opts) ? opts.join(', ') : String(opts !== null && opts !== undefined ? opts : 'null')" style="color:var(--text-dim);"></span>
+                        </div>
+                      </template>
+                      <!-- Nested dict value — iterate sub-keys -->
+                      <template x-if="opts !== null && typeof opts === 'object' && !Array.isArray(opts)">
+                        <template x-for="(val, key) in opts" :key="key">
+                          <div style="margin-left:16px; font-size:0.78rem; color:var(--text-muted);">
+                            <span x-text="key" style="color:var(--text);"></span>:
+                            <span x-text="Array.isArray(val) ? val.length + ' items' : val" style="color:var(--text-dim);"></span>
+                          </div>
+                        </template>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+
+            <!-- Anycast VIPs -->
+            <div class="config-section" style="margin-bottom:16px;" x-show="roleData.anycast_vips && roleData.anycast_vips.length">
+              <div class="config-label">Anycast VIPs</div>
+              <div style="margin-top:6px;">
+                <template x-for="vip in (roleData.anycast_vips || [])" :key="vip">
+                  <span class="ip-tag" x-text="vip"></span>
+                </template>
+              </div>
+            </div>
+
+            <!-- Options: resolver queries -->
+            <template x-if="roleData.options && roleData.options.probe_dig_resolver_tcp && roleData.options.probe_dig_resolver_tcp.resolver_queries">
+              <div class="config-section" style="margin-bottom:16px;">
+                <div class="config-label">
+                  Resolver Queries
+                  <span style="color:var(--text-dim); font-size:0.72rem; margin-left:6px;">(probe_dig_resolver_tcp)</span>
+                </div>
+                <div style="margin-top:6px;">
+                  <template x-for="(q, idx) in roleData.options.probe_dig_resolver_tcp.resolver_queries" :key="idx">
+                    <div class="query-item">
+                      <template x-if="typeof q === 'string'">
+                        <span x-text="q"></span>
+                      </template>
+                      <template x-if="typeof q === 'object' && q !== null">
+                        <div>
+                          <span x-text="q.query || JSON.stringify(q)"></span>
+                          <template x-if="q.anycast">
+                            <span class="ip-tag" style="margin-left:8px; font-size:0.72rem;" x-text="'anycast: ' + q.anycast"></span>
+                          </template>
+                          <template x-for="(v, k) in q" :key="k">
+                            <template x-if="k !== 'query' && k !== 'anycast'">
+                              <span class="ip-tag" style="margin-left:8px; font-size:0.72rem;" x-text="k + ': ' + v"></span>
+                            </template>
+                          </template>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <!-- Options: hostname_bind -->
+            <template x-if="roleData.options && roleData.options.probe_dig_hostname_bind">
+              <div class="config-section" style="margin-bottom:16px;">
+                <div class="config-label">Hostname Bind Options</div>
+                <div style="display:flex; gap:16px; margin-top:6px;">
+                  <template x-for="(val, key) in roleData.options.probe_dig_hostname_bind" :key="key">
+                    <div>
+                      <span style="color:var(--text-muted); font-size:0.78rem;" x-text="key"></span>
+                      <span class="config-value" style="margin-left:6px;" x-text="val"></span>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <!-- Instances -->
+            <template x-if="roleData.instances && roleData.instances.length > 0">
+              <div>
+                <div class="config-label" style="margin-bottom:8px;">Instances</div>
+                <div class="instance-grid">
+                  <template x-for="inst in roleData.instances" :key="inst.hostname || inst.management_ip">
+                    <div class="instance-mini">
+                      <div class="instance-mini-header">
+                        <span class="instance-mini-name" x-text="inst.hostname || 'unknown'"></span>
+                      </div>
+
+                      <!-- Core info -->
+                      <template x-if="inst.management_ip">
+                        <div class="instance-detail">
+                          <span style="color:var(--text-muted);">MGMT IP:</span>
+                          <span class="ip-tag" x-text="inst.management_ip"></span>
+                        </div>
+                      </template>
+                      <template x-if="inst.fqdn">
+                        <div class="instance-detail" style="margin-top:3px;">
+                          <span style="color:var(--text-muted);">Hypervisor:</span>
+                          <span style="font-size:0.78rem;" x-text="inst.fqdn"></span>
+                        </div>
+                      </template>
+
+                      <!-- Image / Flavor / License -->
+                      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                        <template x-if="inst.image">
+                          <span class="ip-tag" style="font-size:0.72rem;" x-text="'image: ' + inst.image"></span>
+                        </template>
+                        <template x-if="inst.flavor">
+                          <span class="ip-tag" style="font-size:0.72rem;" x-text="'flavor: ' + inst.flavor"></span>
+                        </template>
+                        <template x-if="inst.license_code">
+                          <span class="ip-tag" style="font-size:0.72rem;" x-text="'license: ' + inst.license_code"></span>
+                        </template>
+                      </div>
+
+                      <!-- Anycast VIPs -->
+                      <template x-if="inst.anycast_vips && inst.anycast_vips.length">
+                        <div class="instance-detail" style="margin-top:6px;">
+                          <span style="color:var(--text-muted);">Anycast VIPs:</span>
+                          <template x-for="vip in inst.anycast_vips" :key="vip">
+                            <span class="ip-tag" x-text="vip" style="margin-top:2px;"></span>
+                          </template>
+                        </div>
+                      </template>
+
+                      <!-- Ports -->
+                      <template x-if="inst.ports && inst.ports.length > 0">
+                        <details style="margin-top:8px;">
+                          <summary style="font-size:0.78rem; color:var(--text-muted); cursor:pointer;">
+                            Network Ports (<span x-text="inst.ports.length"></span>)
+                          </summary>
+                          <div style="margin-top:6px;">
+                            <template x-for="(port, pi) in inst.ports" :key="pi">
+                              <div style="padding:8px 10px; background:var(--bg-deep); border:1px solid var(--border); border-radius:4px; margin-bottom:4px; font-size:0.78rem;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                  <span style="font-weight:600;" x-text="port.name"></span>
+                                  <span class="badge badge-neutral" style="font-size:0.68rem;" x-text="port.type"></span>
+                                </div>
+                                <div style="color:var(--text-muted); margin-bottom:3px;">
+                                  Network: <span x-text="port.network" style="color:var(--text);"></span>
+                                </div>
+                                <template x-if="port.fixed_ips && port.fixed_ips.length">
+                                  <div>
+                                    <span style="color:var(--text-muted);">Fixed IPs: </span>
+                                    <template x-for="ip in port.fixed_ips" :key="ip">
+                                      <span class="ip-tag" style="font-size:0.72rem;" x-text="ip"></span>
+                                    </template>
+                                  </div>
+                                </template>
+                                <template x-if="port.allowed_address_pairs && port.allowed_address_pairs.length">
+                                  <div style="margin-top:3px;">
+                                    <span style="color:var(--text-muted);">Allowed Pairs: </span>
+                                    <template x-for="ip in port.allowed_address_pairs" :key="ip">
+                                      <span class="ip-tag" style="font-size:0.72rem;" x-text="ip"></span>
+                                    </template>
+                                  </div>
+                                </template>
+                              </div>
+                            </template>
+                          </div>
+                        </details>
+                      </template>
+
+                      <!-- Extra metadata -->
+                      <template x-if="inst.metadata && Object.keys(inst.metadata).length > 0">
+                        <details style="margin-top:6px;">
+                          <summary style="font-size:0.78rem; color:var(--text-muted); cursor:pointer;">Raw Metadata</summary>
+                          <pre style="margin-top:4px; padding:8px; background:var(--bg-deep); border-radius:4px; font-size:0.75rem; overflow-x:auto;"
+                            x-text="JSON.stringify(inst.metadata, null, 2)"></pre>
+                        </details>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <!-- No instances: show raw config -->
+            <template x-if="!roleData.instances || roleData.instances.length === 0">
+              <div style="color:var(--text-muted); font-size:0.85rem;">
+                No instances loaded (compute.yaml not available).
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- Recent runs for this DC -->
+      <div class="card">
+        <div class="card-header">
+          Recent Runs
+          <a :href="'/portal/runs?dc=' + dc.dc_name" class="btn btn-sm">View all</a>
+        </div>
+        <div class="card-body" style="padding:0;">
+          <template x-if="runs.length === 0">
+            <div style="padding:20px; color:var(--text-muted); text-align:center;">No runs for this DC yet.</div>
+          </template>
+          <table class="data-table" x-show="runs.length > 0">
+            <thead><tr><th>Status</th><th>Run ID</th><th>Started</th></tr></thead>
+            <tbody>
+              <template x-for="run in runs" :key="run.run_id">
+                <tr style="cursor:pointer;" @click="window.location='/portal/run/' + run.run_id">
+                  <td><span class="badge" :class="run.status === 'success' ? 'badge-ok' : 'badge-fail'" x-text="run.status"></span></td>
+                  <td style="font-family:'JetBrains Mono',monospace; font-size:0.82rem;" x-text="run.run_id"></td>
+                  <td x-text="Portal.formatRelative(run.started_at)" style="color:var(--text-muted);"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+function dcDetail(dcName) {
+  return {
+    loading: true,
+    dc: null,
+    health: null,
+    runs: [],
+
+    totalInstances() {
+      if (!this.dc || !this.dc.roles) return 0;
+      let count = 0;
+      for (const r of Object.values(this.dc.roles)) {
+        count += (r.instances || []).length;
+      }
+      return count;
+    },
+
+    async load() {
+      this.loading = true;
+      const [dcResp, statusResp, runResp] = await Promise.all([
+        Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName)),
+        Portal.apiFetch("/api/status/" + encodeURIComponent(dcName)),
+        Portal.apiFetch("/api/runs?dc=" + encodeURIComponent(dcName) + "&page_size=10"),
+      ]);
+      if (dcResp && dcResp.ok) this.dc = await dcResp.json();
+      if (statusResp && statusResp.ok) this.health = await statusResp.json();
+      if (runResp && runResp.ok) { const rd = await runResp.json(); this.runs = rd.items || rd; }
+      this.loading = false;
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,1386 @@
+{% extends "base.html" %}
+{% block title %}Checks{% endblock %}
+{% block topbar_title %}Check Definitions{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm btn-primary" @click="$dispatch('open-add-check')"
+    x-data x-show="Portal.canAdmin('checks')">+ Add Check</button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .ck-tabs { display: flex; gap: 0; border-bottom: 2px solid var(--border); margin-bottom: 20px; }
+  .ck-tab {
+    padding: 10px 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -2px; color: var(--text-muted);
+    transition: all 0.15s; background: none; border-top: none; border-left: none; border-right: none;
+  }
+  .ck-tab:hover { color: var(--text); }
+  .ck-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .form-input::placeholder { color: var(--text-dim); font-style: italic; opacity: 1; }
+  .ck-hint { font-size: 0.75rem; color: var(--text-dim); margin-top: 4px; }
+  .ck-hint code { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; }
+  .tpl-role { margin-bottom: 20px; }
+  .tpl-role-header { font-weight: 700; font-size: 0.95rem; text-transform: uppercase; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .tpl-feature-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: var(--radius); }
+  .tpl-feature-row:hover { background: var(--bg-hover); }
+  .tpl-feature-name { font-weight: 600; font-size: 0.85rem; min-width: 260px; }
+  .tpl-feature-opts { font-size: 0.78rem; color: var(--text-muted); }
+  /* Merge order flow visualization */
+  .tpl-merge-flow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 8px 12px;
+    background: var(--bg-deep);
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    margin-bottom: 8px;
+    font-size: 0.8rem;
+  }
+  .tpl-merge-node {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px 3px 4px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    font-weight: 500;
+  }
+  .tpl-merge-node.tpl-merge-self {
+    border-color: var(--accent);
+    background: rgba(56,139,253,.07);
+  }
+  .tpl-merge-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    color: var(--bg-card);
+    font-size: 0.68rem;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+  .tpl-merge-arrow {
+    color: var(--text-dim);
+    font-size: 0.9rem;
+    font-weight: 600;
+    padding: 0 2px;
+  }
+  .tpl-dc-override { padding: 8px 14px; background: var(--bg-deep); border-radius: var(--radius); margin-bottom: 6px; border-left: 3px solid var(--accent); }
+  .tpl-dc-name { font-weight: 700; font-size: 0.9rem; text-transform: uppercase; }
+  .feature-tag { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; margin: 2px 4px 2px 0; }
+  .feature-tag.infoblox { background: rgba(88,166,255,0.12); color: #58a6ff; }
+  .feature-tag.probe { background: rgba(210,153,34,0.12); color: #d29922; }
+  .feature-tag.other { background: var(--bg-hover); color: var(--text-muted); }
+  .tpl-sort-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg-hover);
+    color: var(--text);
+    font-size: 0.78rem;
+    cursor: grab;
+    user-select: none;
+  }
+  .tpl-sort-tag:active { cursor: grabbing; }
+  .tpl-sort-tag.dragging { opacity: 0.5; }
+  .tpl-sort-handle { color: var(--text-dim); font-size: 0.72rem; }
+  .tpl-sort-remove {
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 0.8rem;
+    padding: 0;
+    line-height: 1;
+  }
+  .tpl-sort-remove:hover { color: var(--fail); }
+  .yaml-editor {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 220px;
+    height: 280px;
+    resize: vertical;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'Fira Mono', 'Consolas', monospace;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    padding: 10px 12px;
+    outline: none;
+    tab-size: 2;
+    white-space: pre;
+    overflow: auto;
+  }
+  .yaml-editor:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(88,166,255,0.15);
+  }
+  .yaml-editor::selection {
+    background: rgba(88, 166, 255, 0.30);
+  }
+  .tpl-inherit-box {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-deep);
+  }
+  .tpl-inherit-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 8px;
+  }
+  .tpl-inherit-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .tpl-inherit-label {
+    font-size: 0.76rem;
+    color: var(--text-dim);
+    min-width: 86px;
+  }
+  .tpl-inherit-node {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    border: 1px solid var(--border);
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+  .tpl-inherit-node.self {
+    border-color: rgba(88,166,255,0.35);
+    color: #58a6ff;
+    background: rgba(88,166,255,0.12);
+  }
+  .tpl-inherit-node.child {
+    border-color: rgba(63,185,80,0.35);
+    color: #3fb950;
+    background: rgba(63,185,80,0.10);
+  }
+  .tpl-inherit-node.cycle {
+    border-color: rgba(248,81,73,0.35);
+    color: #f85149;
+    background: rgba(248,81,73,0.12);
+  }
+  .tpl-inherit-arrow {
+    color: var(--text-dim);
+    font-size: 0.72rem;
+  }
+  .tpl-map-panel {
+    margin-bottom: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-card);
+  }
+  .tpl-map-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 700;
+  }
+  .tpl-map-body {
+    padding: 12px;
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 12px;
+  }
+  .tpl-map-box {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-deep);
+    padding: 10px;
+  }
+  .tpl-map-title {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 8px;
+    font-weight: 700;
+  }
+  .tpl-map-chain {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+  .tpl-map-chain:last-child { border-bottom: none; }
+  /* grouped inheritance display */
+  .tpl-map-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+  .tpl-map-group:last-child { border-bottom: none; }
+  .tpl-map-chains {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tpl-map-chain-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tpl-map-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 0.75rem;
+    background: var(--bg-hover);
+  }
+  .tpl-map-chip.root {
+    color: #58a6ff;
+    border-color: rgba(88,166,255,0.35);
+    background: rgba(88,166,255,0.12);
+  }
+  .tpl-map-chip.leaf {
+    color: #3fb950;
+    border-color: rgba(63,185,80,0.35);
+    background: rgba(63,185,80,0.10);
+  }
+  .tpl-map-chip.cycle {
+    color: #f85149;
+    border-color: rgba(248,81,73,0.35);
+    background: rgba(248,81,73,0.12);
+  }
+  .tpl-map-arrow { color: var(--text-dim); font-size: 0.72rem; }
+  .tpl-impact-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border);
+    font-size: 0.78rem;
+  }
+  .tpl-impact-row:last-child { border-bottom: none; }
+  .tpl-impact-count {
+    color: var(--text-dim);
+    font-family: 'JetBrains Mono', monospace;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="checksPage()" x-init="load()" @open-add-check.window="openAdd()">
+
+  <!-- Tabs: Definitions / Templates -->
+  <div class="ck-tabs">
+    <button class="ck-tab" :class="tab === 'defs' ? 'active' : ''" @click="tab = 'defs'">Check Definitions</button>
+    <button class="ck-tab" :class="tab === 'templates' ? 'active' : ''" @click="tab = 'templates'; loadTemplates()">Check Templates</button>
+  </div>
+
+  <!-- ===================== Templates Tab ===================== -->
+  <div x-show="tab === 'templates'">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+      <span class="badge badge-neutral" x-text="templates.length + ' template(s)'"></span>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button class="btn btn-sm" @click="showTplMap = !showTplMap" x-show="templates.length > 0">
+          <span x-text="showTplMap ? 'Hide Inheritance Map' : 'Show Inheritance Map'"></span>
+        </button>
+        <button class="btn btn-sm btn-primary" @click="openTplEditor(null)" x-show="Portal.canAdmin('checks')">+ New Template</button>
+      </div>
+    </div>
+
+    <div class="tpl-map-panel" x-show="showTplMap && templates.length > 0" x-transition.duration.120ms>
+      <div class="tpl-map-head">
+        <span>Global Template Inheritance Map</span>
+        <span class="tpl-feature-opts" x-text="templateInheritanceMap().length + ' template(s) with inheritance'"></span>
+      </div>
+      <div class="tpl-map-body">
+        <div class="tpl-map-box">
+          <div class="tpl-map-title">Inheritance Chains</div>
+          <template x-if="templateInheritanceMap().length === 0">
+            <div class="tpl-feature-opts">No inheritance links yet.</div>
+          </template>
+          <template x-for="entry in templateInheritanceMap()" :key="entry.child.template_id">
+            <div class="tpl-map-group">
+              <!-- child name (only shown once, left column) -->
+              <span class="tpl-map-chip leaf" x-text="entry.child.name"
+                style="flex-shrink:0; align-self:flex-start; margin-top:3px;"></span>
+              <!-- all chains stacked vertically, one per row -->
+              <div class="tpl-map-chains">
+                <template x-for="(chain, cidx) in entry.chains" :key="'chain-' + entry.child.template_id + '-' + cidx">
+                  <div class="tpl-map-chain-row">
+                    <template x-for="(node, nidx) in chain" :key="node.name + ':' + nidx">
+                      <span style="display:inline-flex; align-items:center; gap:4px;">
+                        <span class="tpl-map-arrow">←</span>
+                        <span class="tpl-map-chip"
+                          :class="node.cycle ? 'cycle' : (nidx === chain.length - 1 ? 'root' : '')"
+                          x-text="node.name"></span>
+                      </span>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="tpl-map-box">
+          <div class="tpl-map-title">Impact Ranking (Descendants)</div>
+          <template x-if="templateImpactRanking().length === 0">
+            <div class="tpl-feature-opts">No data.</div>
+          </template>
+          <template x-for="item in templateImpactRanking()" :key="'impact-' + item.template_id">
+            <div class="tpl-impact-row">
+              <span x-text="item.name"></span>
+              <span class="tpl-impact-count" x-text="item.descendants + ' child(ren)'"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <template x-if="tplLoading">
+      <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+    </template>
+
+    <template x-if="!tplLoading && templates.length === 0">
+      <div class="empty-state">
+        <h3>No check templates</h3>
+        <p>Create a template to define reusable check configurations for DCs.</p>
+      </div>
+    </template>
+
+    <template x-for="tpl in templates" :key="tpl.template_id">
+      <div class="card" style="margin-bottom:16px;" x-data="{ expanded: false, yamlPreview: false }">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="display:flex; align-items:center; gap:8px; cursor:pointer; flex:1;" @click="expanded = !expanded">
+            <svg :style="expanded ? 'transform:rotate(90deg)' : ''" style="transition:transform 0.15s; flex-shrink:0;" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <span x-text="tpl.name" style="font-weight:700;"></span>
+            <span style="color:var(--text-dim); font-size:0.78rem;" x-text="tpl.description"></span>
+            <span class="badge badge-neutral" style="margin-left:4px;"
+              x-text="Object.keys(tpl.roles || {}).length + ' role(s)'"></span>
+            <template x-if="tpl.base_template_ids && tpl.base_template_ids.length > 0">
+              <span class="badge badge-neutral"
+                x-text="'inherits ' + tpl.base_template_ids.length + ' template(s)'"></span>
+            </template>
+            <template x-if="tpl.settings && Object.keys(tpl.settings).length > 0">
+              <span class="badge badge-neutral"
+                x-text="Object.keys(tpl.settings).length + ' setting(s)'"></span>
+            </template>
+          </div>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button class="btn btn-sm" @click.stop="yamlPreview = !yamlPreview; expanded = expanded || yamlPreview" title="Preview as YAML">{ } YAML</button>
+            <button class="btn btn-sm" @click.stop="exportTplYaml(tpl)" title="Download YAML">⬇</button>
+            <button class="btn btn-sm" @click.stop="openTplEditor(tpl)">Edit</button>
+            <button class="btn btn-sm btn-danger" @click.stop="deleteTpl(tpl.template_id)">Delete</button>
+          </div>
+        </div>
+        <!-- Inline YAML preview panel -->
+        <template x-if="yamlPreview">
+          <div style="border-top:1px solid var(--border); padding:12px 16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <span style="font-size:0.78rem; color:var(--text-dim); font-weight:600;">YAML Preview — <span x-text="tpl.name"></span></span>
+              <button class="btn btn-sm" @click.stop="exportTplYaml(tpl)" title="Download YAML file">⬇ Download</button>
+            </div>
+            <pre class="yaml-preview" style="max-height:400px; overflow-y:auto;"
+              x-html="Portal.yamlHighlight(buildTplYaml(tpl))"></pre>
+          </div>
+        </template>
+        <div class="card-body" x-show="expanded" x-transition.duration.150ms>
+          <div class="tpl-inherit-box">
+            <div class="tpl-inherit-title">Inheritance View</div>
+            <div class="tpl-inherit-row">
+              <span class="tpl-inherit-label">Parents</span>
+              <template x-if="templateDirectParents(tpl).length === 0">
+                <span class="tpl-feature-opts">No parent (root template)</span>
+              </template>
+              <template x-for="p in templateDirectParents(tpl)" :key="'p-' + p.template_id">
+                <span class="tpl-inherit-node" :class="p.cycle ? 'cycle' : ''" x-text="p.name"></span>
+              </template>
+            </div>
+            <div class="tpl-inherit-row">
+              <span class="tpl-inherit-label">Children</span>
+              <template x-if="templateChildren(tpl).length === 0">
+                <span class="tpl-feature-opts">No dependent templates</span>
+              </template>
+              <template x-for="child in templateChildren(tpl)" :key="child.template_id">
+                <span class="tpl-inherit-node child" x-text="child.name"></span>
+              </template>
+            </div>
+            <div class="tpl-inherit-row" style="margin-bottom:0;">
+              <span class="tpl-inherit-label">Depth</span>
+              <span class="tpl-feature-opts" x-text="templateDepth(tpl)"></span>
+              <template x-if="templateHasCycle(tpl)">
+                <span class="tpl-inherit-node cycle">Cycle detected</span>
+              </template>
+            </div>
+          </div>
+          <template x-for="(roleData, roleName) in tpl.roles" :key="roleName">
+            <div class="tpl-role">
+              <div class="tpl-role-header" x-text="'Role: ' + roleName"></div>
+              <div style="margin-bottom:8px;">
+                <span style="color:var(--text-muted); font-size:0.78rem;">Anycast:</span>
+                <template x-if="roleData.anycast && roleData.anycast.length">
+                  <span>
+                    <template x-for="vip in roleData.anycast" :key="vip">
+                      <span class="ip-tag" style="padding:2px 10px; background:var(--bg-deep); border:1px solid var(--border); border-radius:12px; font-family:'JetBrains Mono',monospace; font-size:0.82rem; margin:2px 4px 2px 0; display:inline-block;" x-text="vip"></span>
+                    </template>
+                  </span>
+                </template>
+                <template x-if="!roleData.anycast || roleData.anycast.length === 0">
+                  <span style="color:var(--text-dim); font-size:0.78rem;">none</span>
+                </template>
+              </div>
+              <template x-for="feat in (roleData.features || [])" :key="feat">
+                <div class="tpl-feature-row" style="flex-direction:column; align-items:flex-start;">
+                  <span class="tpl-feature-name">
+                    <span class="feature-tag"
+                      :class="feat.startsWith('infoblox_') ? 'infoblox' : (feat.startsWith('probe_') ? 'probe' : 'other')"
+                      x-text="feat"></span>
+                  </span>
+                  <template x-if="roleData.options && roleData.options[feat] && Object.keys(roleData.options[feat]).length > 0">
+                    <div style="margin-top:4px; padding-left:4px; border-left:2px solid var(--border); width:100%;">
+                      <template x-for="optKey in Object.keys(roleData.options[feat])" :key="optKey">
+                        <div style="display:flex; gap:6px; font-size:0.72rem; color:var(--text-muted); padding:1px 0;">
+                          <span style="color:var(--text); font-weight:600; min-width:120px;" x-text="optKey"></span>
+                          <span x-text="tplOptSummary(roleData.options[feat][optKey])"></span>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+              <!-- Non-feature-keyed options (e.g. hostname_bind_min_distinct_overrides) -->
+              <template x-if="tplExtraOpts(roleData.options).length > 0">
+                <div style="margin-top:6px; border-top:1px dashed var(--border); padding-top:6px;">
+                  <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:4px;">Extra options</div>
+                  <template x-for="optKey in tplExtraOpts(roleData.options)" :key="optKey">
+                    <div style="display:flex; gap:6px; font-size:0.72rem; color:var(--text-muted); padding:1px 0;">
+                      <span style="color:var(--text); font-weight:600; min-width:160px;" x-text="optKey"></span>
+                      <span x-text="tplOptSummary(roleData.options[optKey])"></span>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </template>
+          <template x-if="tpl.settings && Object.keys(tpl.settings).length > 0">
+            <div class="tpl-role">
+              <div class="tpl-role-header">Settings</div>
+              <template x-for="key in Object.keys(tpl.settings)" :key="key">
+                <div class="tpl-feature-row">
+                  <span class="tpl-feature-name">
+                    <span class="feature-tag other" x-text="key"></span>
+                  </span>
+                  <span class="tpl-feature-opts" x-text="
+                    Array.isArray(tpl.settings[key]) ? tpl.settings[key].join(', ')
+                    : typeof tpl.settings[key] === 'object' ? JSON.stringify(tpl.settings[key])
+                    : String(tpl.settings[key])
+                  "></span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <!-- Template Editor Modal -->
+  <template x-if="showTplEditor">
+    <div style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;"
+         @click.self="closeTplEditor()">
+      <div class="card" style="width:700px; max-height:85vh; display:flex; flex-direction:column;">
+        <div class="card-header" x-text="tplEditId ? 'Edit Template' : 'New Check Template'"></div>
+        <div class="card-body" style="overflow-y:auto;">
+          <div class="form-group">
+            <label class="form-label">Name</label>
+            <input class="form-input" x-model="tplForm.name" placeholder="my-template">
+            <template x-if="tplForm.name && /\s/.test(tplForm.name)">
+              <div style="margin-top:5px; padding:6px 10px; background:rgba(212,167,44,.1); border:1px solid rgba(212,167,44,.3); border-radius:4px; font-size:0.78rem; color:#d4a72c;">
+                ⚠ Template name contains spaces. When exported to YAML the key will be quoted (e.g. <code style="background:transparent;">'my template':</code>). Consider using hyphens instead: <code style="background:transparent;" x-text="tplForm.name.trim().replace(/\s+/g, '-')"></code>
+              </div>
+            </template>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Description</label>
+            <input class="form-input" x-model="tplForm.description" placeholder="Template description...">
+          </div>
+          <template x-if="!tplEditId">
+            <div class="form-group">
+              <label class="form-label">Creation Mode</label>
+              <select class="form-input" x-model="tplForm.create_mode" @change="onTplModeChanged()">
+                <option value="blank">Blank Template</option>
+                <option value="copy">Copy From Existing Template</option>
+                <option value="compose">Compose From Multiple Templates</option>
+              </select>
+            </div>
+          </template>
+          <template x-if="tplEditId">
+            <div class="form-group">
+              <label class="form-label">Base Templates <span style="color:var(--text-dim);font-weight:400;">(merge in selected order)</span></label>
+
+              <!-- Merge order flow visualization -->
+              <template x-if="tplForm.base_template_ids.length > 0">
+                <div class="tpl-merge-flow">
+                  <template x-for="(id, idx) in tplForm.base_template_ids" :key="'flow-' + id">
+                    <span style="display:inline-flex; align-items:center; gap:5px;">
+                      <template x-if="idx > 0"><span class="tpl-merge-arrow">+</span></template>
+                      <span class="tpl-merge-node" :title="'Applied ' + (idx === 0 ? 'first (lowest priority)' : 'after #' + idx)">
+                        <span class="tpl-merge-num" x-text="idx + 1"></span>
+                        <span x-text="templateNameById(id)"></span>
+                      </span>
+                    </span>
+                  </template>
+                  <span class="tpl-merge-arrow">→</span>
+                  <span class="tpl-merge-node tpl-merge-self" title="This template's own overrides always win">
+                    <span class="tpl-merge-num" style="background:var(--accent);" x-text="tplForm.base_template_ids.length + 1"></span>
+                    <span style="font-style:italic;" x-text="tplForm.name || 'This template'"></span>
+                    <span style="font-size:0.7rem; color:var(--accent); margin-left:3px;">(wins)</span>
+                  </span>
+                </div>
+              </template>
+              <div style="color:var(--text-dim); font-size:0.75rem; margin-bottom:8px;">
+                Templates are merged left-to-right. Each later template overrides earlier ones. This template's own settings always take final precedence.
+                <strong>Drag</strong> chips to reorder.
+              </div>
+
+              <!-- Draggable chips -->
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <template x-for="(id, idx) in tplForm.base_template_ids" :key="id">
+                  <div
+                    class="tpl-sort-tag"
+                    :class="{ dragging: tplDragId === id }"
+                    draggable="true"
+                    @dragstart="startTplDrag($event, id)"
+                    @dragover.prevent="onTplDragOver($event, id)"
+                    @drop.prevent="onTplDrop($event, id)"
+                    @dragend="endTplDrag()"
+                    style="position:relative;"
+                  >
+                    <span class="tpl-merge-num" x-text="idx + 1" style="background:var(--bg-deep); color:var(--text-dim); font-size:0.68rem; margin-right:2px;"></span>
+                    <span class="tpl-sort-handle">⋮⋮</span>
+                    <span x-text="templateNameById(id)"></span>
+                    <button type="button" class="tpl-sort-remove" @click.stop="removeBaseTemplate(id)">✕</button>
+                  </div>
+                </template>
+              </div>
+              <select class="form-input" @change="addBaseTemplate($event.target.value); $event.target.value='';">
+                <option value="">+ Add base template...</option>
+                <template x-for="t in templates.filter(x => x.template_id !== tplEditId && !tplForm.base_template_ids.includes(x.template_id))" :key="t.template_id">
+                  <option :value="t.template_id" x-text="t.name"></option>
+                </template>
+              </select>
+            </div>
+          </template>
+          <template x-if="!tplEditId && tplForm.create_mode === 'copy'">
+            <div class="form-group">
+              <label class="form-label">Source Template</label>
+              <select class="form-input" x-model="tplForm.copy_from_template_id" @change="onCopySourceChanged()">
+                <option value="">Select source template...</option>
+                <template x-for="t in templates" :key="t.template_id">
+                  <option :value="t.template_id" x-text="t.name"></option>
+                </template>
+              </select>
+              <div class="tpl-feature-opts" style="margin-top:6px;">
+                Copy mode creates an independent full template snapshot (no inheritance reference).
+              </div>
+            </div>
+          </template>
+          <template x-if="!tplEditId && tplForm.create_mode === 'compose'">
+            <div class="form-group">
+              <label class="form-label">Base Templates (merge in selected order)</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <template x-for="id in tplForm.base_template_ids" :key="id">
+                  <div
+                    class="tpl-sort-tag"
+                    :class="{ dragging: tplDragId === id }"
+                    draggable="true"
+                    @dragstart="startTplDrag($event, id)"
+                    @dragover.prevent="onTplDragOver($event, id)"
+                    @drop.prevent="onTplDrop($event, id)"
+                    @dragend="endTplDrag()"
+                  >
+                    <span class="tpl-sort-handle">⋮⋮</span>
+                    <span x-text="templateNameById(id)"></span>
+                    <button type="button" class="tpl-sort-remove" @click.stop="removeBaseTemplate(id)">✕</button>
+                  </div>
+                </template>
+              </div>
+              <select class="form-input" @change="addBaseTemplate($event.target.value); $event.target.value='';">
+                <option value="">Add template...</option>
+                <template x-for="t in templates" :key="t.template_id">
+                  <option :value="t.template_id" x-text="t.name"></option>
+                </template>
+              </select>
+              <div class="tpl-feature-opts" style="margin-top:6px;">Priority chain (left low → right high):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                <template x-for="(id, idx) in tplForm.base_template_ids" :key="'chain-' + id + '-' + idx">
+                  <span style="display:inline-flex;align-items:center;gap:6px;">
+                    <template x-if="idx > 0"><span class="tpl-inherit-arrow">→</span></template>
+                    <span class="tpl-inherit-node" x-text="templateNameById(id)"></span>
+                  </span>
+                </template>
+              </div>
+              <div class="tpl-feature-opts" style="margin-top:6px;">Right-most template wins for option/settings conflicts; features/anycast are merged uniquely.</div>
+            </div>
+          </template>
+          <div class="form-group">
+            <label class="form-label" x-text="((!tplEditId && (tplForm.create_mode === 'copy' || tplForm.create_mode === 'compose')) || (tplEditId && tplForm.base_template_ids.length > 0)) ? 'Role Overrides (YAML)' : 'Roles (YAML)'"></label>
+            <div class="cfg-mode-toggle" style="margin-bottom:6px;">
+              <button type="button" class="cfg-mode-btn" :class="{active: !tplPreviewRoles}" @click="tplPreviewRoles=false">Edit</button>
+              <button type="button" class="cfg-mode-btn" :class="{active: tplPreviewRoles}" @click="tplPreviewRoles=true">Preview</button>
+            </div>
+            <textarea class="yaml-editor" x-model="tplForm.roles_yaml" x-show="!tplPreviewRoles"
+              placeholder="# YAML role definitions&#10;ns:&#10;  features: [infoblox_status]&#10;  anycast: []&#10;  options: {}"></textarea>
+            <pre class="yaml-preview" x-show="tplPreviewRoles" x-html="Portal.yamlHighlight(tplForm.roles_yaml)" style="max-height:260px;"></pre>
+            <template x-if="((!tplEditId && (tplForm.create_mode === 'copy' || tplForm.create_mode === 'compose')) || (tplEditId && tplForm.base_template_ids.length > 0))">
+              <div class="tpl-feature-opts" style="margin-top:6px;">
+                Only specify fields you want to override. Example:
+                <code>ns: { options: { infoblox_bgp: { expected_peers: 2 } } }</code>
+              </div>
+            </template>
+            <template x-if="tplError">
+              <div style="color:var(--fail); font-size:0.78rem; margin-top:4px;" x-text="tplError"></div>
+            </template>
+          </div>
+          <div class="form-group">
+            <label class="form-label" x-text="((!tplEditId && (tplForm.create_mode === 'copy' || tplForm.create_mode === 'compose')) || (tplEditId && tplForm.base_template_ids.length > 0)) ? 'Settings Overrides (YAML)' : 'Settings (YAML)'"></label>
+            <div class="cfg-mode-toggle" style="margin-bottom:6px;">
+              <button type="button" class="cfg-mode-btn" :class="{active: !tplPreviewSettings}" @click="tplPreviewSettings=false">Edit</button>
+              <button type="button" class="cfg-mode-btn" :class="{active: tplPreviewSettings}" @click="tplPreviewSettings=true">Preview</button>
+            </div>
+            <textarea class="yaml-editor" x-model="tplForm.settings_yaml" x-show="!tplPreviewSettings"
+              placeholder="# YAML settings&#10;probe_region: []&#10;probe_concurrency: 1"></textarea>
+            <pre class="yaml-preview" x-show="tplPreviewSettings" x-html="Portal.yamlHighlight(tplForm.settings_yaml)" style="max-height:160px;"></pre>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button class="btn" @click="closeTplEditor()">Cancel</button>
+            <button class="btn btn-primary" @click="saveTpl()">
+              <span x-text="tplEditId ? 'Update' : 'Create'"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- ===================== Definitions Tab ===================== -->
+  <div x-show="tab === 'defs'">
+
+  <!-- Add/Edit Modal -->
+  <template x-if="showAdd">
+    <div style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;"
+         @click.self="showAdd = false">
+      <div class="card" style="width:640px; max-height:85vh; display:flex; flex-direction:column;">
+        <div class="card-header" x-text="editId ? 'Edit Check' : 'New Check Definition'"></div>
+        <div class="card-body" style="overflow-y:auto;">
+          <div class="form-group">
+            <label class="form-label">Name</label>
+            <input class="form-input" x-model="form.name" placeholder="dns_resolution">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <input class="form-input" x-model="form.category" placeholder="dns">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Description</label>
+            <textarea class="form-input" x-model="form.description" rows="4" placeholder="What this check verifies..." style="white-space:pre-wrap;"></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default Options (YAML)</label>
+            <textarea class="form-input" x-model="form.default_options_yaml" rows="8"
+              placeholder="No default options"
+              style="font-family:'JetBrains Mono',monospace; font-size:0.82rem; tab-size:2; line-height:1.5;"></textarea>
+            <div class="ck-hint">
+              A YAML mapping, e.g. <code>resolver_queries: [service.example.com +vc, example.com]</code>.
+              Leave it empty for a check that takes no options.
+            </div>
+            <template x-if="optionsError">
+              <div style="color:var(--fail); font-size:0.78rem; margin-top:4px;" x-text="optionsError"></div>
+            </template>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button class="btn" @click="showAdd = false; editId = null;">Cancel</button>
+            <button class="btn btn-primary" @click="save()">
+              <span x-text="editId ? 'Update' : 'Create'"></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Category filter -->
+  <div style="margin-bottom:16px; display:flex; gap:8px; align-items:center;">
+    <label style="color:var(--text-muted); font-size:0.85rem;">Category:</label>
+    <select class="form-input" style="width:auto;" x-model="filterCategory">
+      <option value="">All</option>
+      <template x-for="cat in categories" :key="cat">
+        <option :value="cat" x-text="cat"></option>
+      </template>
+    </select>
+  </div>
+
+  <!-- Checks table -->
+  <div class="card">
+    <div class="card-header">
+      Check Definitions
+      <span class="badge badge-neutral" x-text="filteredChecks.length + ' checks'"></span>
+    </div>
+    <div class="card-body" style="padding:0;">
+      <template x-if="checks.length === 0 && !loading">
+        <div class="empty-state">
+          <h3>No check definitions</h3>
+          <p>Create check definitions to configure what gets verified</p>
+        </div>
+      </template>
+      <table class="data-table" x-show="filteredChecks.length > 0">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Category</th>
+            <th>Description</th>
+            <th>Default Options</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="c in filteredChecks" :key="c.check_id">
+            <tr>
+              <td style="font-weight:600;" x-text="c.name"></td>
+              <td><span class="badge badge-neutral" x-text="c.category"></span></td>
+              <td style="color:var(--text-muted); max-width:400px;">
+                <template x-if="c.description">
+                  <div style="white-space:pre-line; font-size:0.82rem; line-height:1.45;" x-text="c.description"></div>
+                </template>
+                <template x-if="!c.description">
+                  <span>—</span>
+                </template>
+              </td>
+              <td style="max-width:320px;">
+                <template x-if="c.default_options && Object.keys(c.default_options).length > 0">
+                  <details>
+                    <summary style="font-size:0.78rem; color:var(--text-muted); cursor:pointer;">
+                      <span x-text="Object.keys(c.default_options).length + ' option(s)'"></span>
+                    </summary>
+                    <pre style="margin-top:4px; padding:8px; background:var(--bg-deep); border-radius:4px; font-size:0.75rem; overflow-x:auto; max-height:200px; overflow-y:auto; white-space:pre-wrap; word-break:break-all;"
+                      x-text="typeof jsyaml !== 'undefined' ? jsyaml.dump(c.default_options, {lineWidth: -1, noRefs: true}).trim() : JSON.stringify(c.default_options, null, 2)"></pre>
+                  </details>
+                </template>
+                <template x-if="!c.default_options || Object.keys(c.default_options).length === 0">
+                  <span style="color:var(--text-dim); font-size:0.82rem;">—</span>
+                </template>
+              </td>
+              <td>
+                <span class="badge" :class="c.enabled ? 'badge-ok' : 'badge-neutral'" x-text="c.enabled ? 'Enabled' : 'Disabled'"></span>
+              </td>
+              <td style="text-align:right; white-space:nowrap;">
+                <button class="btn btn-sm" @click="toggleEnabled(c)">
+                  <span x-text="c.enabled ? 'Disable' : 'Enable'"></span>
+                </button>
+                <button class="btn btn-sm" @click="editCheck(c)">Edit</button>
+                <button class="btn btn-sm btn-danger" @click="deleteCheck(c.check_id)">Delete</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  </div><!-- end defs tab -->
+</div>
+
+<script>
+function checksPage() {
+  return {
+    loading: true,
+    checks: [],
+    showAdd: false,
+    editId: null,
+    filterCategory: "",
+    form: { name: "", category: "general", description: "", default_options_yaml: "" },
+    optionsError: null,
+    tab: window.location.hash === "#templates" ? "templates" : "defs",
+    tplLoading: false,
+    templates: [],
+    _tplLoaded: false,
+    showTplMap: true,
+    showTplEditor: false,
+    tplEditId: null,
+    tplForm: {
+      name: "",
+      description: "",
+      roles_yaml: "",
+      settings_yaml: "",
+      create_mode: "blank",
+      copy_from_template_id: "",
+      base_template_ids: [],
+    },
+    tplPreviewRoles: false,
+    tplPreviewSettings: false,
+    tplError: null,
+    tplDragId: null,
+
+    closeTplEditor() {
+      this.showTplEditor = false;
+      this.tplEditId = null;
+      this.tplPreviewRoles = false;
+      this.tplPreviewSettings = false;
+    },
+
+    templateNameById(id) {
+      const t = this.templates.find(x => x.template_id === id);
+      return t ? t.name : id;
+    },
+    templateById(id) {
+      return this.templates.find(x => x.template_id === id) || null;
+    },
+    templateChildren(tpl) {
+      if (!tpl || !tpl.template_id) return [];
+      return this.templates
+        .filter(x => Array.isArray(x.base_template_ids) && x.base_template_ids.includes(tpl.template_id))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    },
+    templateDirectParents(tpl) {
+      if (!tpl || !Array.isArray(tpl.base_template_ids)) return [];
+      const out = [];
+      for (const pid of tpl.base_template_ids) {
+        const p = this.templateById(pid);
+        if (!p) continue;
+        out.push({ template_id: p.template_id, name: p.name, cycle: false });
+      }
+      return out;
+    },
+    templateHasCycle(tpl) {
+      if (!tpl || !tpl.template_id) return false;
+      const visit = (id, path) => {
+        if (!id) return false;
+        if (path.has(id)) return true;
+        const node = this.templateById(id);
+        if (!node) return false;
+        const next = new Set(path);
+        next.add(id);
+        const bases = Array.isArray(node.base_template_ids) ? node.base_template_ids : [];
+        for (const baseId of bases) {
+          if (visit(baseId, next)) return true;
+        }
+        return false;
+      };
+      return visit(tpl.template_id, new Set());
+    },
+    tplOptSummary(val) {
+      if (val === null || val === undefined) return '—';
+      if (Array.isArray(val)) {
+        if (val.length === 0) return '[]';
+        const first = typeof val[0] === 'object' ? JSON.stringify(val[0]) : String(val[0]);
+        return val.length === 1 ? first : `${first}  (+${val.length - 1} more)`;
+      }
+      if (typeof val === 'object') {
+        const keys = Object.keys(val);
+        return keys.length === 0 ? '{}' : `{${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', …' : ''}}`;
+      }
+      return String(val);
+    },
+    tplExtraOpts(options) {
+      if (!options || typeof options !== 'object') return [];
+      // Return keys that are NOT feature-keyed sub-dicts (feature keys start with probe_dig_ / infoblox_ etc.)
+      return Object.keys(options).filter(k =>
+        !(k.startsWith('probe_dig_') || k.startsWith('infoblox_') || k.startsWith('probe_ssh_'))
+      );
+    },
+    templateDepth(tpl) {
+      if (!tpl || !tpl.template_id) return "unknown";
+      const depthOf = (id, path = new Set()) => {
+        if (!id || path.has(id)) return 0;
+        const node = this.templateById(id);
+        if (!node) return 0;
+        const bases = Array.isArray(node.base_template_ids) ? node.base_template_ids : [];
+        if (bases.length === 0) return 0;
+        const next = new Set(path);
+        next.add(id);
+        let maxParent = 0;
+        for (const b of bases) {
+          maxParent = Math.max(maxParent, depthOf(b, next));
+        }
+        return 1 + maxParent;
+      };
+      const d = depthOf(tpl.template_id, new Set());
+      return d === 0 ? "level 0 (root)" : `level ${d} (inherits ${d} hop${d > 1 ? 's' : ''})`;
+    },
+    templateRoots() {
+      return this.templates
+        .filter(t => !Array.isArray(t.base_template_ids) || t.base_template_ids.length === 0)
+        .sort((a, b) => a.name.localeCompare(b.name));
+    },
+    _templateChildrenById(id) {
+      return this.templates
+        .filter(t => Array.isArray(t.base_template_ids) && t.base_template_ids.includes(id))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    },
+    _collectChainsFrom(rootId, path = []) {
+      const root = this.templateById(rootId);
+      if (!root) return [];
+      const curNode = { template_id: root.template_id, name: root.name, cycle: false };
+      if (path.some(p => p.template_id === root.template_id)) {
+        return [[...path, { template_id: root.template_id, name: root.name + " (cycle)", cycle: true }]];
+      }
+      const nextPath = [...path, curNode];
+      const children = this._templateChildrenById(root.template_id);
+      if (children.length === 0) return [nextPath];
+      const out = [];
+      for (const child of children) {
+        const sub = this._collectChainsFrom(child.template_id, nextPath);
+        for (const c of sub) out.push(c);
+      }
+      return out;
+    },
+    // Build one ancestry chain per direct parent of templateId.
+    // Each chain is an array of nodes from the direct parent up to its root.
+    // e.g. for C→{B,A}, B→{A}: returns [ [B,A], [A] ]
+    _ancestryPaths(templateId, visited = new Set()) {
+      if (visited.has(templateId)) return [[{ name: '(cycle)', cycle: true }]];
+      const tpl = this.templateById(templateId);
+      if (!tpl || !Array.isArray(tpl.base_template_ids) || tpl.base_template_ids.length === 0) return [];
+      const newVisited = new Set(visited);
+      newVisited.add(templateId);
+      const paths = [];
+      for (const pid of tpl.base_template_ids) {
+        const parent = this.templates.find(x => x.template_id === pid);
+        if (!parent) continue;
+        const subPaths = this._ancestryPaths(pid, newVisited);
+        if (subPaths.length === 0) {
+          paths.push([{ template_id: pid, name: parent.name }]);
+        } else {
+          for (const sub of subPaths) {
+            paths.push([{ template_id: pid, name: parent.name }, ...sub]);
+          }
+        }
+      }
+      return paths;
+    },
+
+    templateInheritanceMap() {
+      return this.templates
+        .filter(t => Array.isArray(t.base_template_ids) && t.base_template_ids.length > 0)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(t => ({ child: t, chains: this._ancestryPaths(t.template_id) }));
+    },
+
+    templateDirectEdges() {
+      // For each template with parents, return direct parent refs only (no transitive paths).
+      return this.templates
+        .filter(t => Array.isArray(t.base_template_ids) && t.base_template_ids.length > 0)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(t => ({
+          child: t,
+          parents: t.base_template_ids
+            .map(id => this.templates.find(x => x.template_id === id))
+            .filter(Boolean),
+        }));
+    },
+    inheritanceChains() {
+      const roots = this.templateRoots();
+      if (roots.length === 0) {
+        // fallback: all templates may be part of a cycle with no root
+        const out = [];
+        for (const t of this.templates) {
+          const chains = this._collectChainsFrom(t.template_id, []);
+          for (const c of chains) out.push(c);
+          if (out.length > 40) break;
+        }
+        return out.slice(0, 40);
+      }
+      const result = [];
+      for (const r of roots) {
+        const chains = this._collectChainsFrom(r.template_id, []);
+        for (const c of chains) result.push(c);
+      }
+      return result.slice(0, 80);
+    },
+    _descendantsCount(templateId) {
+      const seen = new Set();
+      const walk = (id) => {
+        const children = this._templateChildrenById(id);
+        for (const ch of children) {
+          if (seen.has(ch.template_id)) continue;
+          seen.add(ch.template_id);
+          walk(ch.template_id);
+        }
+      };
+      walk(templateId);
+      return seen.size;
+    },
+    templateImpactRanking() {
+      return this.templates
+        .map(t => ({
+          template_id: t.template_id,
+          name: t.name,
+          descendants: this._descendantsCount(t.template_id),
+        }))
+        .sort((a, b) => (b.descendants - a.descendants) || a.name.localeCompare(b.name));
+    },
+
+    addBaseTemplate(id) {
+      if (!id) return;
+      const wasStandaloneEdit = !!this.tplEditId && this.tplForm.base_template_ids.length === 0;
+      if (!this.tplForm.base_template_ids.includes(id)) this.tplForm.base_template_ids.push(id);
+      if (wasStandaloneEdit) {
+        // Converting standalone → inherited: clear to start with empty overrides.
+        this.tplForm.roles_yaml = "";
+        this.tplForm.settings_yaml = "";
+      }
+    },
+
+    removeBaseTemplate(id) {
+      this.tplForm.base_template_ids = this.tplForm.base_template_ids.filter(x => x !== id);
+    },
+
+    onCopySourceChanged() {
+      if (this.tplEditId) return;
+      if (this.tplForm.create_mode !== "copy") return;
+      const src = this.templates.find(t => t.template_id === this.tplForm.copy_from_template_id);
+      if (!src) return;
+      this.tplForm.roles_yaml = this._toYaml(src.roles || {});
+      this.tplForm.settings_yaml = this._toYaml(src.settings || {});
+    },
+    onTplModeChanged() {
+      if (this.tplForm.create_mode === "blank") {
+        this.tplForm.copy_from_template_id = "";
+        this.tplForm.base_template_ids = [];
+        this.tplForm.roles_yaml = "";
+        this.tplForm.settings_yaml = "";
+      } else if (this.tplForm.create_mode === "copy") {
+        this.tplForm.base_template_ids = [];
+        this.tplForm.roles_yaml = "";
+        this.tplForm.settings_yaml = "";
+      } else if (this.tplForm.create_mode === "compose") {
+        this.tplForm.copy_from_template_id = "";
+        this.tplForm.roles_yaml = "";
+        this.tplForm.settings_yaml = "";
+      }
+    },
+
+    startTplDrag(event, id) {
+      this.tplDragId = id;
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", id);
+      }
+    },
+
+    onTplDragOver(event, targetId) {
+      if (!this.tplDragId || this.tplDragId === targetId) return;
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    },
+
+    onTplDrop(event, targetId) {
+      const sourceId = this.tplDragId || (event.dataTransfer ? event.dataTransfer.getData("text/plain") : "");
+      if (!sourceId || sourceId === targetId) return;
+      const ids = [...this.tplForm.base_template_ids];
+      const from = ids.indexOf(sourceId);
+      const to = ids.indexOf(targetId);
+      if (from < 0 || to < 0) return;
+      ids.splice(from, 1);
+      ids.splice(to, 0, sourceId);
+      this.tplForm.base_template_ids = ids;
+    },
+
+    endTplDrag() {
+      this.tplDragId = null;
+    },
+
+
+    get categories() {
+      return [...new Set(this.checks.map(c => c.category))].sort();
+    },
+
+    get filteredChecks() {
+      if (!this.filterCategory) return this.checks;
+      return this.checks.filter(c => c.category === this.filterCategory);
+    },
+
+    async load() {
+      this.loading = true;
+      const resp = await Portal.apiFetch("/api/check-defs");
+      if (resp && resp.ok) this.checks = await resp.json();
+      this.loading = false;
+      if (this.tab === "templates") this.loadTemplates();
+    },
+
+    _toYaml(obj) {
+      if (!obj || (typeof obj === 'object' && Object.keys(obj).length === 0)) return "";
+      try { return jsyaml.dump(obj, { lineWidth: -1, noRefs: true }).trim(); } catch (_) { return ""; }
+    },
+
+    _fromYaml(str) {
+      const s = (str || "").trim();
+      if (!s) return {};
+      return jsyaml.load(s) || {};
+    },
+
+    openAdd() {
+      this.editId = null;
+      this.optionsError = null;
+      this.form = { name: "", category: "general", description: "", default_options_yaml: "" };
+      this.tab = "defs";
+      this.showAdd = true;
+    },
+
+    editCheck(c) {
+      this.editId = c.check_id;
+      this.optionsError = null;
+      this.form = {
+        name: c.name,
+        category: c.category,
+        description: c.description || "",
+        default_options_yaml: this._toYaml(c.default_options),
+      };
+      this.showAdd = true;
+    },
+
+    async save() {
+      this.optionsError = null;
+      let parsedOptions = {};
+      try {
+        parsedOptions = this._fromYaml(this.form.default_options_yaml);
+      } catch (e) {
+        this.optionsError = "Invalid YAML: " + e.message;
+        return;
+      }
+
+      const payload = {
+        name: this.form.name,
+        category: this.form.category,
+        description: this.form.description,
+        default_options: parsedOptions,
+      };
+      const url = this.editId ? `/api/check-defs/${this.editId}` : "/api/check-defs";
+      const method = this.editId ? "PATCH" : "POST";
+      const resp = await Portal.apiFetch(url, {
+        method,
+        body: JSON.stringify(payload),
+      });
+      if (resp && resp.ok) {
+        Portal.toast(this.editId ? "Check updated" : "Check created", "success");
+        this.showAdd = false;
+        this.editId = null;
+        this.form = { name: "", category: "general", description: "", default_options_yaml: "" };
+        await this.load();
+      } else {
+        Portal.toast("Failed to save check", "error");
+      }
+    },
+
+    async toggleEnabled(c) {
+      const resp = await Portal.apiFetch(`/api/check-defs/${c.check_id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: !c.enabled }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast(`Check ${c.enabled ? 'disabled' : 'enabled'}`, "success");
+        await this.load();
+      }
+    },
+
+    async deleteCheck(id) {
+      const chk = this.checks.find(c => c.check_id === id);
+      const label = chk ? `<strong>${chk.name}</strong>` : 'this check definition';
+      const ok = await Portal.confirmDialog(
+        `Permanently delete check definition ${label}?<br><br>Any DC configurations using this check will lose it.`,
+        { title: 'Delete Check Definition', confirmText: 'Delete' }
+      );
+      if (!ok) return;
+      const resp = await Portal.apiFetch(`/api/check-defs/${id}`, { method: "DELETE" });
+      if (resp && resp.ok) {
+        Portal.toast("Check deleted", "success");
+        await this.load();
+      }
+    },
+
+    async loadTemplates() {
+      if (this._tplLoaded) return;
+      this.tplLoading = true;
+      try {
+        const resp = await Portal.apiFetch("/api/check-templates");
+        if (resp && resp.ok) this.templates = await resp.json();
+      } catch (e) { console.error("Failed to load templates", e); }
+      this._tplLoaded = true;
+      this.tplLoading = false;
+    },
+
+    async reloadTemplates() {
+      this._tplLoaded = false;
+      await this.loadTemplates();
+    },
+
+    openTplEditor(tpl) {
+      this.tplError = null;
+      if (tpl) {
+        this.tplEditId = tpl.template_id;
+        this.tplForm = {
+          name: tpl.name,
+          description: tpl.description || "",
+          roles_yaml: this._toYaml((tpl.base_template_ids && tpl.base_template_ids.length > 0) ? (tpl.role_overrides || {}) : tpl.roles),
+          settings_yaml: this._toYaml((tpl.base_template_ids && tpl.base_template_ids.length > 0) ? (tpl.settings_overrides || {}) : tpl.settings),
+          create_mode: "blank",
+          copy_from_template_id: "",
+          base_template_ids: [...(tpl.base_template_ids || [])],
+        };
+      } else {
+        this.tplEditId = null;
+        this.tplForm = {
+          name: "",
+          description: "",
+          roles_yaml: "",
+          settings_yaml: "",
+          create_mode: "blank",
+          copy_from_template_id: "",
+          base_template_ids: [],
+        };
+      }
+      this.showTplEditor = true;
+    },
+
+    async saveTpl() {
+      this.tplError = null;
+      let parsedRoles = {}, parsedSettings = {};
+      try {
+        parsedRoles = this._fromYaml(this.tplForm.roles_yaml);
+      } catch (e) {
+        this.tplError = "Invalid YAML (roles): " + e.message;
+        return;
+      }
+      try {
+        parsedSettings = this._fromYaml(this.tplForm.settings_yaml);
+      } catch (e) {
+        this.tplError = "Invalid YAML (settings): " + e.message;
+        return;
+      }
+
+      const payload = {
+        name: this.tplForm.name,
+        description: this.tplForm.description,
+      };
+      if (this.tplEditId || this.tplForm.create_mode === "blank") {
+        if (this.tplEditId && this.tplForm.base_template_ids && this.tplForm.base_template_ids.length > 0) {
+          payload.base_template_ids = [...this.tplForm.base_template_ids];
+          payload.role_overrides = parsedRoles;
+          payload.settings_overrides = parsedSettings;
+        } else {
+          payload.roles = parsedRoles;
+          payload.settings = parsedSettings;
+        }
+      } else if (this.tplForm.create_mode === "copy") {
+        if (!this.tplForm.copy_from_template_id) {
+          this.tplError = "Please select a source template to copy from.";
+          return;
+        }
+        payload.copy_from_template_id = this.tplForm.copy_from_template_id;
+        payload.base_template_ids = [];
+        payload.role_overrides = parsedRoles;
+        payload.settings_overrides = parsedSettings;
+      } else if (this.tplForm.create_mode === "compose") {
+        if (!this.tplForm.base_template_ids || this.tplForm.base_template_ids.length === 0) {
+          this.tplError = "Please add at least one base template to compose from.";
+          return;
+        }
+        payload.base_template_ids = [...this.tplForm.base_template_ids];
+        payload.role_overrides = parsedRoles;
+        payload.settings_overrides = parsedSettings;
+      }
+
+      const url = this.tplEditId ? `/api/check-templates/${this.tplEditId}` : "/api/check-templates";
+      const method = this.tplEditId ? "PATCH" : "POST";
+      const resp = await Portal.apiFetch(url, { method, body: JSON.stringify(payload) });
+      if (resp && resp.ok) {
+        Portal.toast(this.tplEditId ? "Template updated" : "Template created", "success");
+        this.closeTplEditor();
+        await this.reloadTemplates();
+      } else {
+        Portal.toast("Failed to save template", "error");
+      }
+    },
+
+    buildTplYaml(tpl) {
+      const rolesOut = {};
+      for (const [roleName, roleData] of Object.entries(tpl.roles || {})) {
+        const roleOut = {};
+        if (roleData.features && roleData.features.length) roleOut.features = roleData.features;
+        if (roleData.anycast && roleData.anycast.length) roleOut.anycast_vips = roleData.anycast;
+        if (roleData.options && Object.keys(roleData.options).length) roleOut.options = roleData.options;
+        rolesOut[roleName] = roleOut;
+      }
+      const tplOut = {};
+      if (tpl.description) tplOut.description = tpl.description;
+      if (tpl.base_template_ids && tpl.base_template_ids.length) {
+        tplOut.base_templates = tpl.base_template_ids.map(id => this.templateNameById(id) || id);
+      }
+      if (Object.keys(rolesOut).length) tplOut.roles = rolesOut;
+      if (tpl.role_overrides && Object.keys(tpl.role_overrides).length) tplOut.role_overrides = tpl.role_overrides;
+      if (tpl.settings && Object.keys(tpl.settings).length) tplOut.settings = tpl.settings;
+      try {
+        return typeof jsyaml !== 'undefined'
+          ? jsyaml.dump({ [tpl.name]: tplOut }, { lineWidth: -1, noRefs: true })
+          : JSON.stringify({ [tpl.name]: tplOut }, null, 2);
+      } catch (e) {
+        return JSON.stringify({ [tpl.name]: tplOut }, null, 2);
+      }
+    },
+
+    exportTplYaml(tpl) {
+      const yamlStr = this.buildTplYaml(tpl);
+
+      // Download as file
+      const blob = new Blob([yamlStr], { type: 'text/yaml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = tpl.name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase() + '.yaml';
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+
+    async deleteTpl(id) {
+      const tpl = this.templates.find(t => t.template_id === id);
+      const label = tpl ? `<strong>${tpl.name}</strong>` : 'this template';
+      const ok = await Portal.confirmDialog(
+        `Permanently delete template ${label}?<br><br>DCs using this template will fall back to their custom config only.`,
+        { title: 'Delete Template', confirmText: 'Delete' }
+      );
+      if (!ok) return;
+      const resp = await Portal.apiFetch(`/api/check-templates/${id}`, { method: "DELETE" });
+      if (resp && resp.ok) {
+        Portal.toast("Template deleted", "success");
+        await this.reloadTemplates();
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,1220 @@
+{% extends "base.html" %}
+{% block title %}Check Policy: {{ dc_name }}{% endblock %}
+{% block topbar_title %}Check Policy — {{ dc_name | upper }}{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/admin/check-policy" class="btn btn-sm">&larr; All DCs</a>
+  <a :href="'/portal/dc/' + encodeURIComponent('{{ dc_name }}')" class="btn btn-sm" x-data>View DC</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('toggle-dc-yaml')">{ } YAML</button>
+{% endblock %}
+
+{% block head %}
+<style>
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 18px; padding: 9px 13px; font-size: 0.82rem;
+    color: var(--text-muted); background: rgba(121,192,255,.07);
+    border: 1px solid rgba(121,192,255,.25); border-radius: var(--radius);
+  }
+  .cfg-section { margin-bottom: 24px; }
+  .cfg-label { font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; font-weight: 600; }
+  .cfg-pill-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cfg-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px 12px; background: var(--bg-deep); border: 1px solid var(--border);
+    border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 0.82rem;
+  }
+  .cfg-pill .pill-remove {
+    cursor: pointer; color: var(--text-dim); font-size: 0.9rem; line-height: 1;
+    margin-left: 2px; border: none; background: none; padding: 0;
+  }
+  .cfg-pill .pill-remove:hover { color: var(--fail); }
+  .cfg-add-input {
+    padding: 4px 10px; font-size: 0.82rem; background: var(--bg-surface);
+    border: 1px solid var(--border); border-radius: 4px; color: var(--text);
+    font-family: 'JetBrains Mono', monospace; width: 220px;
+  }
+  .cfg-add-input:focus { border-color: var(--accent); outline: none; }
+  .cfg-add-btn {
+    padding: 4px 12px; font-size: 0.78rem; border-radius: 4px;
+    background: var(--accent); color: #fff; border: none; cursor: pointer;
+    font-weight: 600;
+  }
+  .cfg-add-btn:hover { filter: brightness(1.15); }
+  .cfg-toggle { display: flex; align-items: center; gap: 10px; }
+  .cfg-toggle label { cursor: pointer; position: relative; width: 36px; height: 20px; display: inline-block; }
+  .cfg-toggle label input { display: none; }
+  .cfg-toggle label .slider { position: absolute; inset: 0; background: #555; border-radius: 10px; transition: 0.2s; }
+  .cfg-toggle label .slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #aaa; border-radius: 50%; transition: 0.2s; }
+  .cfg-toggle label input:checked + .slider { background: #238636; }
+  .cfg-toggle label input:checked + .slider::before { transform: translateX(16px); background: #fff; }
+  .feature-tag { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 0.78rem; font-weight: 500; margin: 2px 4px 2px 0; }
+  .feature-tag.infoblox { background: rgba(88,166,255,0.12); color: #58a6ff; }
+  .feature-tag.probe { background: rgba(210,153,34,0.12); color: #d29922; }
+  .feature-tag.other { background: var(--bg-hover); color: var(--text-muted); }
+  .role-section { border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 20px; margin-bottom: 16px; background: var(--bg-card); }
+  .role-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .role-name { font-size: 1rem; font-weight: 700; text-transform: uppercase; }
+  .tpl-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 14px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: 8px; font-size: 0.82rem; color: #58a6ff; }
+  .override-marker { color: var(--warn); font-size: 0.7rem; margin-left: 4px; vertical-align: super; }
+  .tpl-change-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .tpl-change-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 6px;
+  }
+  .tpl-change-list {
+    margin: 0;
+    padding-left: 16px;
+    max-height: 140px;
+    overflow-y: auto;
+    font-size: 0.78rem;
+    color: var(--text);
+  }
+  .tpl-change-summary {
+    display: flex;
+    gap: 8px;
+    font-size: 0.72rem;
+    margin-bottom: 6px;
+  }
+  .tpl-change-chip {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 2px 8px;
+    color: var(--text-muted);
+  }
+  .tpl-change-chip.risk {
+    border-color: rgba(248, 81, 73, 0.35);
+    color: #f85149;
+    background: rgba(248, 81, 73, 0.08);
+  }
+  .tpl-change-chip.warn {
+    border-color: rgba(210, 153, 34, 0.35);
+    color: #d29922;
+    background: rgba(210, 153, 34, 0.08);
+  }
+  .tpl-change-list li.risk { color: #f85149; }
+  .tpl-change-list li.warn { color: #d29922; }
+  .tpl-change-list li.info { color: var(--text); }
+  .tpl-diff-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 8px;
+    overflow: hidden;
+  }
+  .tpl-diff-card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .tpl-diff-card-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 8px;
+    background: var(--bg-card);
+  }
+  .tpl-diff-pane {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .tpl-diff-pane-head {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tpl-diff-pane-head.old {
+    color: #f85149;
+    background: rgba(248, 81, 73, 0.08);
+  }
+  .tpl-diff-pane-head.new {
+    color: #3fb950;
+    background: rgba(63, 185, 80, 0.10);
+  }
+  .tpl-diff-pane-head.applied {
+    color: #3fb950;
+    background: rgba(63, 185, 80, 0.10);
+  }
+  .tpl-diff-pane-head.dropped {
+    color: #f85149;
+    background: rgba(248, 81, 73, 0.08);
+  }
+  .tpl-diff-pane pre {
+    margin: 0;
+    padding: 8px;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg-deep);
+    color: var(--text);
+  }
+  .tpl-section-title {
+    font-size: 0.80rem;
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .tpl-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    margin: 8px 0 12px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+  .tpl-filter-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tpl-diff-card.is-hidden {
+    display: none;
+  }
+  .tpl-filter-hint {
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="adminDcDetail('{{ dc_name }}')" x-init="load()" @toggle-dc-yaml.window="showYamlPanel = !showYamlPanel">
+  <!-- YAML preview panel (toggled by topbar button) -->
+  <template x-if="showYamlPanel">
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Check Policy — YAML Preview</span>
+        <button class="btn btn-sm" @click="showYamlPanel = false">&times;</button>
+      </div>
+      <div class="card-body">
+        <pre class="yaml-preview" style="max-height:500px; overflow-y:auto;"
+          x-html="Portal.yamlHighlight(dcYaml)"></pre>
+      </div>
+    </div>
+  </template>
+
+  <template x-if="loading">
+    <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+  </template>
+
+  <template x-if="!loading && !dc">
+    <div class="empty-state">
+      <h3>DC not found</h3>
+      <p><a href="/portal/admin/check-policy">Back to Check Policy</a></p>
+    </div>
+  </template>
+
+  <template x-if="!loading && dc">
+    <div>
+      <!-- Probes, and where the policy comes from -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Probes <span style="font-weight:400; font-size:0.78rem; color:var(--text-muted);">· source: verify.yaml + compute.yaml</span></span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" :disabled="importing" @click="importDc(false)" style="font-size:0.78rem;"
+              title="Refresh non-overridden roles &amp; instances from verify.yaml + compute.yaml">
+              <span x-text="importing ? 'Importing…' : '&#8635; Refresh'"></span>
+            </button>
+            <button class="btn btn-sm" :disabled="importing" @click="importDc(true)" style="font-size:0.78rem; color:var(--warn);"
+              title="Full overwrite: rebuild this DC from verify.yaml + compute.yaml, dropping overrides and site data">
+              &#9888; Full Overwrite
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <!-- Import result banner -->
+          <template x-if="importResult">
+            <div style="margin-bottom:14px; padding:10px 14px; border-radius:var(--radius); font-size:0.82rem;"
+              :style="importResult.ok ? 'background:rgba(35,134,54,0.12); border:1px solid rgba(35,134,54,0.3); color:#3fb950;' : 'background:rgba(248,81,73,0.12); border:1px solid rgba(248,81,73,0.3); color:#f85149;'">
+              <span x-text="importResult.msg"></span>
+              <button class="btn btn-sm" style="float:right; font-size:0.7rem; padding:1px 8px;" @click="importResult = null">&times;</button>
+            </div>
+          </template>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:20px;">
+            <div>
+              <div class="cfg-label">Region</div>
+              <div style="font-size:0.85rem;">
+                <span x-text="dc.region || '—'"></span>
+                <a href="/portal/admin/dcs" style="font-size:0.75rem; margin-left:6px;">edit on DC Sites</a>
+              </div>
+            </div>
+            <div>
+              <div class="cfg-label">Status</div>
+              <div style="font-size:0.85rem;">
+                <span class="badge" :class="dc.enabled ? 'badge-ok' : 'badge-neutral'" x-text="dc.enabled ? 'Enabled' : 'Disabled'"></span>
+                <a href="/portal/admin/dcs" style="font-size:0.75rem; margin-left:6px;">edit on DC Sites</a>
+              </div>
+            </div>
+            <div>
+              <div class="cfg-label">
+                Probe Regions
+                <template x-if="linkedTemplate && isProbesOverridden()">
+                  <span>
+                    <span class="override-marker" title="DC override active">&#9679; override</span>
+                    <button class="btn btn-sm" style="font-size:0.68rem; padding:1px 6px; margin-left:4px;" @click="resetProbes()" title="Reset to template + auto-region">&#8634; reset</button>
+                  </span>
+                </template>
+                <template x-if="linkedTemplate && !isProbesOverridden()">
+                  <span style="color:var(--accent); font-size:0.68rem; margin-left:4px;">auto (template + region)</span>
+                </template>
+              </div>
+              <div class="cfg-pill-list">
+                <template x-for="(pr, idx) in (dc.probes || [])" :key="idx">
+                  <span class="cfg-pill">
+                    <span x-text="pr"></span>
+                    <button class="pill-remove" @click="removeProbeRegion(idx)">&times;</button>
+                  </span>
+                </template>
+                <input class="cfg-add-input" style="width:100px;" type="text" placeholder="add…"
+                  @keyup.enter="addProbeRegion($event.target.value); $event.target.value=''">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Check Template association -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">Check Template</div>
+        <div class="card-body">
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+            <div class="cfg-label" style="margin-bottom:0;">Associated Template:</div>
+            <select class="cfg-add-input" style="width:280px;"
+              :value="linkedTemplate ? linkedTemplate.template_id : ''"
+              @change="saveTemplateAssoc($event.target.value)">
+              <option value="">(none — custom config only)</option>
+              <template x-for="t in templates" :key="t.template_id">
+                <option :value="t.template_id" x-text="t.name + (t.description ? ' — ' + t.description : '')" :selected="linkedTemplate && linkedTemplate.template_id === t.template_id"></option>
+              </template>
+            </select>
+          </div>
+          <template x-if="linkedTemplate">
+            <div style="padding:12px 16px; background:var(--bg-deep); border-radius:var(--radius); border-left:3px solid var(--accent);">
+              <div style="font-weight:700; margin-bottom:8px;">
+                Template: <span x-text="linkedTemplate.name"></span>
+                <a :href="'/portal/checks#templates'" class="btn btn-sm" style="margin-left:8px; text-decoration:none; font-size:0.75rem;">View Templates</a>
+              </div>
+              <template x-for="(roleData, roleName) in linkedTemplate.roles" :key="roleName">
+                <div style="margin-bottom:8px;">
+                  <span style="font-weight:600; text-transform:uppercase; font-size:0.82rem;" x-text="roleName"></span>
+                  <span style="color:var(--text-dim); font-size:0.78rem; margin-left:6px;"
+                    x-text="(roleData.features || []).length + ' features, ' + (roleData.anycast || []).length + ' anycast VIPs'"></span>
+                </div>
+              </template>
+              <div style="color:var(--text-dim); font-size:0.78rem; margin-top:8px;">
+                Template provides baseline config. Fields marked <span class="override-marker" title="">&#9679;</span> below are DC-specific overrides.
+                Non-overridden fields inherit from the template and update automatically when the template changes.
+              </div>
+            </div>
+          </template>
+          <template x-if="(dc.metadata.check_template_id || dc.metadata.template) && !linkedTemplate">
+            <div style="color:var(--warning); font-size:0.82rem;">Template not found (may have been deleted).</div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Per-role configuration -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">
+          Role Configuration
+          <template x-if="linkedTemplate">
+            <span class="badge badge-neutral" style="font-size:0.72rem;">template + overrides</span>
+          </template>
+        </div>
+        <div class="card-body" style="padding:12px 20px;">
+      <template x-for="(roleData, roleName) in dc.roles" :key="roleName">
+        <div class="role-section">
+          <div class="role-header">
+            <span class="role-name" x-text="roleName"></span>
+            <span class="badge badge-neutral" x-text="(roleData.instances ? roleData.instances.length : 0) + ' instances'"></span>
+          </div>
+
+          <!-- Anycast VIPs -->
+          <div class="cfg-section">
+            <div class="cfg-label">
+              Anycast VIPs
+              <template x-if="linkedTemplate && isOverridden(roleName, 'anycast_vips')">
+                <span>
+                  <span class="override-marker" title="DC override active">&#9679; override</span>
+                  <button class="btn btn-sm" style="font-size:0.68rem; padding:1px 6px; margin-left:4px;" @click="resetOverride(roleName, 'anycast_vips')" title="Reset to template value">&#8634; reset</button>
+                </span>
+              </template>
+              <template x-if="linkedTemplate && !isOverridden(roleName, 'anycast_vips')">
+                <span style="color:var(--accent); font-size:0.68rem; margin-left:4px;">inherited</span>
+              </template>
+            </div>
+            <div class="cfg-pill-list">
+              <template x-for="(vip, idx) in (roleData.anycast_vips || [])" :key="idx">
+                <span class="cfg-pill">
+                  <span x-text="vip"></span>
+                  <button class="pill-remove" @click="removeAnycast(roleName, idx)">&times;</button>
+                </span>
+              </template>
+              <input class="cfg-add-input" style="width:160px;" type="text" placeholder="add VIP…"
+                @keyup.enter="addAnycast(roleName, $event.target.value); $event.target.value=''">
+            </div>
+            <template x-if="getTemplateRole(roleName)">
+              <div style="font-size:0.72rem; color:var(--text-dim); margin-top:4px;">
+                Template: <span x-text="(getTemplateRole(roleName).anycast || []).join(', ') || 'none'"></span>
+              </div>
+            </template>
+          </div>
+
+          <!-- Features / Checks -->
+          <div class="cfg-section">
+            <div class="cfg-label">
+              Features / Checks
+              <template x-if="linkedTemplate && isOverridden(roleName, 'checks')">
+                <span>
+                  <span class="override-marker" title="DC override active">&#9679; override</span>
+                  <button class="btn btn-sm" style="font-size:0.68rem; padding:1px 6px; margin-left:4px;" @click="resetOverride(roleName, 'checks')" title="Reset to template value">&#8634; reset</button>
+                </span>
+              </template>
+              <template x-if="linkedTemplate && !isOverridden(roleName, 'checks')">
+                <span style="color:var(--accent); font-size:0.68rem; margin-left:4px;">inherited</span>
+              </template>
+            </div>
+            <div class="cfg-pill-list">
+              <template x-for="(feat, idx) in (roleData.checks || [])" :key="idx">
+                <span class="cfg-pill">
+                  <span class="feature-tag" style="padding:0; background:none; margin:0;"
+                    :class="feat.startsWith('infoblox_') ? 'infoblox' : (feat.startsWith('probe_') ? 'probe' : 'other')"
+                    x-text="feat"></span>
+                  <button class="pill-remove" @click="removeFeature(roleName, idx)">&times;</button>
+                </span>
+              </template>
+              <div style="display:flex; gap:4px; align-items:center;">
+                <select class="cfg-add-input" style="width:220px;" :id="'feat-sel-'+roleName">
+                  <option value="">+ add feature…</option>
+                  <template x-for="cd in availableChecks" :key="cd.check_id">
+                    <option :value="cd.name" x-text="cd.name"></option>
+                  </template>
+                </select>
+                <button class="cfg-add-btn" @click="addFeature(roleName, document.getElementById('feat-sel-'+roleName).value); document.getElementById('feat-sel-'+roleName).value=''">Add</button>
+              </div>
+            </div>
+            <template x-if="getTemplateRole(roleName)">
+              <div style="font-size:0.72rem; color:var(--text-dim); margin-top:4px;">
+                Template: <span x-text="(getTemplateRole(roleName).features || []).join(', ') || 'none'"></span>
+              </div>
+            </template>
+          </div>
+
+          <!-- Options (editable YAML) -->
+          <div class="cfg-section">
+            <div class="cfg-label">
+              Feature Options
+              <template x-if="linkedTemplate && isOverridden(roleName, 'options')">
+                <span>
+                  <span class="override-marker" title="DC override active">&#9679; override</span>
+                  <button class="btn btn-sm" style="font-size:0.68rem; padding:1px 6px; margin-left:4px;" @click="resetOverride(roleName, 'options')" title="Reset to template value">&#8634; reset</button>
+                </span>
+              </template>
+              <template x-if="linkedTemplate && !isOverridden(roleName, 'options')">
+                <span style="color:var(--accent); font-size:0.68rem; margin-left:4px;">inherited</span>
+              </template>
+            </div>
+            <div x-data="{ editing: false, yamlText: '', yamlErr: null }" style="margin-top:4px;">
+              <template x-if="!editing">
+                <div>
+                  <template x-if="roleData.options && Object.keys(roleData.options).length > 0">
+                    <pre class="yaml-preview" style="cursor:pointer; border-left:3px solid var(--accent); max-height:250px; overflow-y:auto;"
+                      @click="yamlText = typeof jsyaml !== 'undefined' ? jsyaml.dump(roleData.options, {lineWidth: -1, noRefs: true}).trim() : JSON.stringify(roleData.options, null, 2); editing = true; yamlErr = null;"
+                      title="Click to edit"
+                      x-html="Portal.yamlHighlight(typeof jsyaml !== 'undefined' ? jsyaml.dump(roleData.options, {lineWidth: -1, noRefs: true}).trim() : JSON.stringify(roleData.options, null, 2))"></pre>
+                  </template>
+                  <template x-if="!roleData.options || Object.keys(roleData.options).length === 0">
+                    <button class="btn btn-sm" @click="yamlText = ''; editing = true; yamlErr = null;">+ Add options</button>
+                  </template>
+                </div>
+              </template>
+              <template x-if="editing">
+                <div>
+                  <textarea class="form-input" x-model="yamlText" rows="10"
+                    style="font-family:'JetBrains Mono',monospace; font-size:0.82rem; tab-size:2; line-height:1.5; width:100%; background:#0d1117; color:#c9d1d9; border:1px solid var(--border);"
+                    placeholder="probe_dig_hostname_bind:&#10;  hostname_bind_samples: 8"></textarea>
+                  <template x-if="yamlErr">
+                    <div style="color:var(--fail); font-size:0.78rem; margin-top:4px;" x-text="yamlErr"></div>
+                  </template>
+                  <div style="display:flex; gap:6px; margin-top:6px;">
+                    <button class="btn btn-sm btn-primary" @click="
+                      yamlErr = null;
+                      try {
+                        let parsed = (yamlText || '').trim() ? jsyaml.load(yamlText) : {};
+                        if (typeof parsed !== 'object' || parsed === null) parsed = {};
+                        roleData.options = parsed;
+                        $el.closest('[x-data]').__x_proxy && $el.closest('[x-data]').__x_proxy.$data;
+                        window.__dcDetailSaveOptions && window.__dcDetailSaveOptions(roleName, parsed);
+                        editing = false;
+                      } catch(e) { yamlErr = 'Invalid YAML: ' + e.message; }
+                    ">Save</button>
+                    <button class="btn btn-sm" @click="editing = false; yamlErr = null;">Cancel</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+            <template x-if="getTemplateRole(roleName) && getTemplateRole(roleName).options && Object.keys(getTemplateRole(roleName).options).length > 0">
+              <details style="margin-top:6px;">
+                <summary style="font-size:0.72rem; color:var(--text-dim); cursor:pointer;">Show template options</summary>
+                <pre class="yaml-preview" style="margin-top:4px; font-size:0.72rem; color:var(--text-dim);"
+                  x-html="Portal.yamlHighlight(typeof jsyaml !== 'undefined' ? jsyaml.dump(getTemplateRole(roleName).options, {lineWidth: -1, noRefs: true}).trim() : '')"></pre>
+              </details>
+            </template>
+          </div>
+
+          <!-- Instance summary -->
+          <template x-if="roleData.instances && roleData.instances.length > 0">
+            <div class="cfg-section">
+              <div class="cfg-label">
+                Instances
+                <span style="font-weight:400; text-transform:none; letter-spacing:0; color:var(--text-muted);">· read-only, from compute.yaml</span>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px; margin-top:6px;">
+                <template x-for="inst in roleData.instances" :key="inst.hostname">
+                  <div style="padding:8px 12px; background:var(--bg-deep); border:1px solid var(--border); border-radius:var(--radius); font-size:0.82rem;">
+                    <div style="font-weight:600;" x-text="inst.hostname"></div>
+                    <div style="color:var(--text-muted); font-size:0.78rem;" x-text="inst.management_ip || ''"></div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script>
+function adminDcDetail(dcName) {
+  return {
+    loading: true,
+    dc: null,
+    _rawDc: null,
+    availableChecks: [],
+    templates: [],
+    importing: false,
+    importResult: null,
+    showYamlPanel: false,
+
+    get linkedTemplate() {
+      if (!this.dc || !this.dc.metadata) return null;
+      if (this.dc.metadata.check_template_id) {
+        const byId = this.templates.find(t => t.template_id === this.dc.metadata.check_template_id);
+        if (byId) return byId;
+      }
+      if (this.dc.metadata.template) {
+        return this.templates.find(t => t.name === this.dc.metadata.template) || null;
+      }
+      return null;
+    },
+
+    getTemplateRole(roleName) {
+      const tpl = this.linkedTemplate;
+      if (!tpl || !tpl.roles) return null;
+      return tpl.roles[roleName] || null;
+    },
+
+    get dcYaml() {
+      if (!this.dc) return '';
+      const obj = {};
+      const roles = this.dc.roles || {};
+      for (const [roleName, roleData] of Object.entries(roles)) {
+        const r = {};
+        if (roleData.instances && roleData.instances.length) r.instances = roleData.instances;
+        if (roleData.anycast_vips && roleData.anycast_vips.length) r.anycast_vips = roleData.anycast_vips;
+        if (roleData.checks && roleData.checks.length) r.features = roleData.checks;
+        if (roleData.options && Object.keys(roleData.options).length) r.options = roleData.options;
+        obj[roleName] = r;
+      }
+      const dcObj = {
+        dc: this.dc.dc_name,
+        region: this.dc.region || undefined,
+        template: this.linkedTemplate ? this.linkedTemplate.name : undefined,
+        roles: obj,
+      };
+      // Remove undefined keys
+      for (const k of Object.keys(dcObj)) { if (dcObj[k] === undefined) delete dcObj[k]; }
+      try {
+        return typeof jsyaml !== 'undefined'
+          ? jsyaml.dump({ [this.dc.dc_name]: dcObj }, { lineWidth: -1, noRefs: true })
+          : JSON.stringify({ [this.dc.dc_name]: dcObj }, null, 2);
+      } catch (e) {
+        return '# Error building YAML: ' + e.message;
+      }
+    },
+
+    async load() {
+      if (!await Portal.requireModule("datacenters")) return;
+      this.loading = true;
+      const [resolvedResp, rawResp, checksResp, tplResp] = await Promise.all([
+        Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName)),
+        Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName) + "?raw=true"),
+        Portal.apiFetch("/api/check-defs"),
+        Portal.apiFetch("/api/check-templates"),
+      ]);
+      if (resolvedResp && resolvedResp.ok) this.dc = await resolvedResp.json();
+      if (rawResp && rawResp.ok) this._rawDc = await rawResp.json();
+      if (checksResp && checksResp.ok) this.availableChecks = await checksResp.json();
+      if (tplResp && tplResp.ok) this.templates = await tplResp.json();
+      if (this.dc && !this.dc.metadata) this.dc.metadata = {};
+      if (this._rawDc) {
+        if (!this._rawDc.metadata) this._rawDc.metadata = {};
+        this.dc.metadata = this._rawDc.metadata;
+      }
+      this.loading = false;
+    },
+
+    async importDc(overwrite = false) {
+      if (overwrite) {
+        const ok = await Portal.confirmDialog(
+          'Full overwrite rebuilds this DC from verify.yaml + compute.yaml. It replaces <strong>ALL</strong> roles and instances and clears every manual override. ' +
+          'It also resets the DC&rsquo;s site data on DC Sites: region and map position go back to the IATA defaults, the map label is dropped, and a <strong>disabled DC is enabled again</strong>.',
+          { title: 'Full Overwrite', confirmText: 'Overwrite', confirmClass: 'btn-danger' }
+        );
+        if (!ok) return;
+      }
+      this.importing = true;
+      this.importResult = null;
+      try {
+        const url = "/api/dcs/" + encodeURIComponent(dcName) + "/import" + (overwrite ? "?overwrite=true" : "");
+        const resp = await Portal.apiFetch(url, { method: "POST" });
+        if (resp && resp.ok) {
+          const d = await resp.json();
+          const modeLabel = d.mode === "overwrite" ? " (full overwrite)" : " (smart merge)";
+          this.importResult = { ok: true, msg: d.action + modeLabel + ": " + d.roles + " role(s), " + d.instances + " instance(s)" };
+          await this.load();
+        } else {
+          const err = resp ? await resp.json().catch(() => ({})) : {};
+          this.importResult = { ok: false, msg: "Import failed: " + (err.detail || "unknown error") };
+        }
+      } catch (e) {
+        this.importResult = { ok: false, msg: "Import error: " + e.message };
+      }
+      this.importing = false;
+    },
+
+    isOverridden(roleName, field) {
+      const ovr = (this.dc.metadata || {})._role_overrides || {};
+      return !!(ovr[roleName] && ovr[roleName][field]);
+    },
+
+    isProbesOverridden() {
+      return !!((this.dc.metadata || {})._probes_override);
+    },
+
+    async resetOverride(roleName, field) {
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH",
+        body: JSON.stringify({ metadata: { _reset_overrides: { [roleName]: [field] } } }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast(roleName + "." + field + " reset to template", "success");
+        await this.load();
+      }
+    },
+
+    async resetProbes() {
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ probes: [], metadata: { _probes_override: false } }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("Probe regions reset to template + auto-region", "success");
+        await this.load();
+      }
+    },
+
+    async saveTemplateAssoc(templateId) {
+      const hasExistingConfig = this.linkedTemplate || Object.keys(this.dc.roles || {}).length > 0;
+      if (templateId && hasExistingConfig) {
+        const decision = await this._confirmTemplateChange(templateId);
+        if (!decision || decision.action === "cancel") return;
+        if (decision.action === "reset") {
+          await this._applyTemplateReset(templateId);
+          return;
+        }
+        if (decision.action === "apply") {
+          await this._applyTemplateSelective(templateId, decision.preserveKeys || []);
+          return;
+        }
+      }
+      const meta = Object.assign({}, this.dc.metadata || {});
+      if (templateId) {
+        meta.check_template_id = templateId;
+        const tpl = this.templates.find(t => t.template_id === templateId);
+        if (tpl) meta.template = tpl.name;
+        meta._role_overrides = {};
+        delete meta._probes_override;
+      } else {
+        delete meta.check_template_id;
+        delete meta.template;
+        delete meta._role_overrides;
+        delete meta._probes_override;
+      }
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ metadata: meta }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("Template association updated", "success");
+        await this.load();
+      }
+    },
+
+    _confirmTemplateChange(templateId) {
+      const tpl = this.templates.find(t => t.template_id === templateId);
+      const tplName = tpl ? tpl.name : templateId;
+      const sections = this._buildTemplateChangeSections(templateId);
+      const overrideResetConfirmThreshold = 3;
+      const esc = (s) => String(s)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      const renderPane = (title, value, cls, side) => `
+        <div class="tpl-diff-pane">
+          <div class="tpl-diff-pane-head ${cls}" data-side="${side}">${title}</div>
+          <pre>${esc(this._formatDiffValue(value))}</pre>
+        </div>
+      `;
+      const renderCards = (items, mode) => {
+        if (!items || items.length === 0) {
+          return '<div style="font-size:0.8rem;color:var(--text-dim);padding:8px 0;">No differences in this section.</div>';
+        }
+        return items.map((it) => {
+          const checked = mode === "override" ? "checked" : "";
+          const levelBadge = it.level === "risk"
+            ? '<span class="tpl-change-chip risk">risk</span>'
+            : (it.level === "warn" ? '<span class="tpl-change-chip warn">warn</span>' : '<span class="tpl-change-chip">info</span>');
+          const actionLabel = mode === "override"
+            ? "Checked = apply current override"
+            : "Checked = keep current as new override";
+          return `
+            <div class="tpl-diff-card" data-card-section="${mode}" data-level="${esc(it.level || "info")}">
+              <div class="tpl-diff-card-header">
+                <input type="checkbox" data-preserve-key="${esc(it.key)}" data-section="${mode}" ${checked}>
+                <span style="font-weight:700;">${esc(it.label)}</span>
+                ${levelBadge}
+                <span style="font-size:0.72rem;color:var(--text-dim);margin-left:auto;">${actionLabel}</span>
+              </div>
+              <div class="tpl-diff-card-body">
+                ${renderPane("- current", it.from, "old", "current")}
+                ${renderPane("+ template", it.to, "new", "template")}
+              </div>
+            </div>
+          `;
+        }).join("");
+      };
+      return new Promise(resolve => {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:20px;";
+        const panel = document.createElement("div");
+        panel.style.cssText = "width:min(1180px,97vw);max-height:92vh;overflow:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:20px;";
+        const inheritedSummary = sections.inherited.length;
+        const overrideSummary = sections.overrides.length;
+        panel.innerHTML = `
+          <h3 style="margin-bottom:8px;">Switch to template "${esc(tplName)}"?</h3>
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:14px;">
+            Section A: inherited differences (select to preserve as new overrides).<br>
+            Section B: existing overrides (checked by default; uncheck to reset to template).
+          </p>
+          <div class="tpl-filter-bar">
+            <label class="tpl-filter-item">
+              <input type="checkbox" id="tpl-filter-risk">
+              <span>Only show risk</span>
+            </label>
+            <label class="tpl-filter-item">
+              <input type="checkbox" id="tpl-filter-selected">
+              <span>Only show selected</span>
+            </label>
+            <span class="tpl-filter-hint">Unselecting ${overrideResetConfirmThreshold}+ existing overrides requires typing APPLY</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;">
+            <div class="tpl-change-box">
+              <div class="tpl-section-title">A. Inherited differences (${inheritedSummary})</div>
+              ${renderCards(sections.inherited, "inherited")}
+            </div>
+            <div class="tpl-change-box">
+              <div class="tpl-section-title">B. Existing overrides (${overrideSummary})</div>
+              ${renderCards(sections.overrides, "override")}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+            <button class="btn btn-sm" data-action="cancel" style="color:var(--text-dim);">Cancel</button>
+            <button class="btn btn-sm btn-primary" data-action="apply">Apply Changes</button>
+            <button class="btn btn-sm btn-danger" data-action="reset">Reset All To Template</button>
+          </div>
+        `;
+        const cleanup = () => overlay.remove();
+        overlay.addEventListener("click", (e) => {
+          if (e.target === overlay) {
+            cleanup();
+            resolve({ action: "cancel" });
+          }
+        });
+        panel.querySelectorAll("button[data-action]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const action = btn.dataset.action;
+            if (action === "apply") {
+              const overrideResets = [...panel.querySelectorAll('input[data-preserve-key][data-section="override"]')]
+                .filter(el => !el.checked).length;
+              if (overrideResets >= overrideResetConfirmThreshold) {
+                const typed = window.prompt(
+                  `You are resetting ${overrideResets} existing overrides.\nType APPLY to continue:`,
+                  "",
+                );
+                if (typed !== "APPLY") return;
+              }
+              const preserveKeys = [...panel.querySelectorAll("input[data-preserve-key]:checked")]
+                .map(el => el.getAttribute("data-preserve-key"))
+                .filter(Boolean);
+              cleanup();
+              resolve({ action: "apply", preserveKeys });
+              return;
+            }
+            cleanup();
+            resolve({ action });
+          });
+        });
+        const riskFilter = panel.querySelector("#tpl-filter-risk");
+        const selectedFilter = panel.querySelector("#tpl-filter-selected");
+        const refreshCardAppliedState = (card) => {
+          const checkbox = card.querySelector('input[data-preserve-key]');
+          if (!checkbox) return;
+          const useCurrent = checkbox.checked;
+          const curHead = card.querySelector('.tpl-diff-pane-head[data-side="current"]');
+          const tplHead = card.querySelector('.tpl-diff-pane-head[data-side="template"]');
+          if (curHead) {
+            curHead.classList.remove("applied", "dropped", "old", "new");
+            curHead.classList.add(useCurrent ? "applied" : "dropped");
+            curHead.textContent = useCurrent ? "+ current (applied)" : "- current (dropped)";
+          }
+          if (tplHead) {
+            tplHead.classList.remove("applied", "dropped", "old", "new");
+            tplHead.classList.add(useCurrent ? "dropped" : "applied");
+            tplHead.textContent = useCurrent ? "- template (dropped)" : "+ template (applied)";
+          }
+        };
+        const applyFilters = () => {
+          const onlyRisk = !!(riskFilter && riskFilter.checked);
+          const onlySelected = !!(selectedFilter && selectedFilter.checked);
+          panel.querySelectorAll(".tpl-diff-card").forEach(card => {
+            const level = (card.getAttribute("data-level") || "info").toLowerCase();
+            const checkbox = card.querySelector("input[data-preserve-key]");
+            const selected = !!(checkbox && checkbox.checked);
+            refreshCardAppliedState(card);
+            const matchRisk = !onlyRisk || level === "risk";
+            const matchSelected = !onlySelected || selected;
+            card.classList.toggle("is-hidden", !(matchRisk && matchSelected));
+          });
+        };
+        if (riskFilter) riskFilter.addEventListener("change", applyFilters);
+        if (selectedFilter) selectedFilter.addEventListener("change", applyFilters);
+        panel.querySelectorAll('input[data-preserve-key]').forEach(el => {
+          el.addEventListener("change", applyFilters);
+        });
+        applyFilters();
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+      });
+    },
+
+    _toArray(v) {
+      if (Array.isArray(v)) return v;
+      if (typeof v === "string" && v.trim()) return [v.trim()];
+      return [];
+    },
+
+    _unique(arr) {
+      return [...new Set(arr)];
+    },
+
+    _sortObj(obj) {
+      if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return obj;
+      const out = {};
+      for (const k of Object.keys(obj).sort()) out[k] = this._sortObj(obj[k]);
+      return out;
+    },
+
+    _jsonEq(a, b) {
+      try {
+        return JSON.stringify(this._sortObj(a)) === JSON.stringify(this._sortObj(b));
+      } catch (_) {
+        return false;
+      }
+    },
+
+    _formatDiffValue(v) {
+      if (v === null || v === undefined) return "(empty)";
+      if (typeof v === "string") return v;
+      if (typeof jsyaml !== "undefined") {
+        try {
+          return jsyaml.dump(v, { lineWidth: -1, noRefs: true }).trim();
+        } catch (_) {
+          // fall back to JSON representation
+        }
+      }
+      try {
+        return JSON.stringify(v, null, 2);
+      } catch (_) {
+        return String(v);
+      }
+    },
+
+    _currentOverrideMap() {
+      return ((this.dc && this.dc.metadata) ? this.dc.metadata._role_overrides : {}) || {};
+    },
+
+    _isCurrentProbesOverridden() {
+      return !!(((this.dc && this.dc.metadata) ? this.dc.metadata._probes_override : false));
+    },
+
+    _currentOverrideKeys() {
+      const keys = [];
+      const roleMap = this._currentOverrideMap();
+      for (const roleName of Object.keys(roleMap || {})) {
+        const item = roleMap[roleName] || {};
+        for (const field of ["checks", "anycast_vips", "options"]) {
+          if (item[field]) keys.push(`role:${roleName}:${field}`);
+        }
+      }
+      if (this._isCurrentProbesOverridden()) keys.push("probes");
+      return this._unique(keys).sort();
+    },
+
+    _getFieldValueFromState(state, key) {
+      if (!state || !key) return null;
+      if (key === "probes") return this._toArray(state.probes || []);
+      if (!key.startsWith("role:")) return null;
+      const parts = key.split(":");
+      if (parts.length !== 3) return null;
+      const roleName = parts[1];
+      const field = parts[2];
+      const role = (state.roles || {})[roleName] || {};
+      if (field === "checks") return this._toArray(role.checks || []);
+      if (field === "anycast_vips") return this._toArray(role.anycast_vips || []);
+      if (field === "options") return role.options || {};
+      return null;
+    },
+
+    _keyLabel(key) {
+      if (key === "probes") return "probe regions";
+      const parts = String(key).split(":");
+      if (parts.length === 3) return `${parts[1]}.${parts[2]}`;
+      return key;
+    },
+
+    _buildTemplateChangeSections(targetTemplateId) {
+      if (!this.dc) return { inherited: [], overrides: [] };
+      const currentState = this.dc;
+      const resetState = this._simulateTemplateSwitch(targetTemplateId, "reset");
+      const overrideKeySet = new Set(this._currentOverrideKeys());
+
+      const inherited = this._fieldDiffs(targetTemplateId, "reset")
+        .filter(d => !overrideKeySet.has(d.key))
+        .map(d => Object.assign({}, d, { level: "warn" }));
+
+      const overrides = [];
+      for (const key of overrideKeySet) {
+        const from = this._getFieldValueFromState(currentState, key);
+        const to = this._getFieldValueFromState(resetState, key);
+        overrides.push({
+          key,
+          label: this._keyLabel(key),
+          from,
+          to,
+          level: this._jsonEq(from, to) ? "info" : "risk",
+        });
+      }
+      overrides.sort((a, b) => a.label.localeCompare(b.label));
+      return { inherited, overrides };
+    },
+
+    _autoProbePrefix() {
+      const src = (this.dc && this.dc.dc_name ? this.dc.dc_name : dcName).toLowerCase();
+      const base = src.replace(/\d+$/g, "");
+      const p = base.length >= 3 ? base.slice(0, 3) : base;
+      return p || "";
+    },
+
+    _simulateRole(roleName, templateRole, rawRole, preserveOverride, existingOvr) {
+      const rawChecks = this._toArray(rawRole && rawRole.checks);
+      const rawAnycast = this._toArray(rawRole && rawRole.anycast_vips);
+      const rawOptions = (rawRole && rawRole.options) ? rawRole.options : {};
+      if (!templateRole && rawRole) {
+        return {
+          checks: rawChecks,
+          anycast_vips: rawAnycast,
+          options: rawOptions,
+        };
+      }
+      if (templateRole && !rawRole) {
+        return {
+          checks: this._toArray(templateRole.features),
+          anycast_vips: this._toArray(templateRole.anycast),
+          options: templateRole.options || {},
+        };
+      }
+      const checks = (preserveOverride && existingOvr.checks) ? rawChecks : this._toArray(templateRole.features);
+      const anycast = (preserveOverride && existingOvr.anycast_vips) ? rawAnycast : this._toArray(templateRole.anycast);
+      let options = templateRole.options || {};
+      if (preserveOverride && existingOvr.options) {
+        options = Object.assign({}, options, rawOptions || {});
+      }
+      return { checks, anycast_vips: anycast, options };
+    },
+
+    _simulateTemplateSwitch(targetTemplateId, mode) {
+      const tpl = this.templates.find(t => t.template_id === targetTemplateId) || null;
+      const raw = this._rawDc || this.dc || {};
+      const rawRoles = (raw.roles || {});
+      const curOverride = this._currentOverrideMap();
+      const keep = mode === "keep";
+
+      const tplRoles = (tpl && tpl.roles) ? tpl.roles : {};
+      const roleNames = this._unique([...Object.keys(rawRoles), ...Object.keys(tplRoles)]).sort();
+      const outRoles = {};
+      for (const r of roleNames) {
+        outRoles[r] = this._simulateRole(
+          r,
+          tplRoles[r] || null,
+          rawRoles[r] || null,
+          keep,
+          curOverride[r] || {},
+        );
+      }
+
+      let probes = [];
+      if (keep && this._isCurrentProbesOverridden()) {
+        probes = this._toArray(raw.probes || []);
+      } else {
+        const tplProbe = this._toArray(tpl && tpl.settings ? tpl.settings.probe_region : []);
+        const rawProbe = (keep && !this._isCurrentProbesOverridden()) ? this._toArray(raw.probes || []) : [];
+        probes = this._unique([...tplProbe, ...rawProbe]);
+      }
+      const auto = this._autoProbePrefix();
+      if (auto && !probes.map(x => String(x).toLowerCase()).includes(auto.toLowerCase())) {
+        probes.unshift(auto);
+      }
+
+      return { roles: outRoles, probes };
+    },
+
+    _fieldDiffs(targetTemplateId, mode) {
+      if (!this.dc) return [];
+      const next = this._simulateTemplateSwitch(targetTemplateId, mode);
+      const diffs = [];
+      const curRoles = this.dc.roles || {};
+      const allRoles = this._unique([...Object.keys(curRoles), ...Object.keys(next.roles)]).sort();
+      for (const r of allRoles) {
+        const cur = curRoles[r] || { checks: [], anycast_vips: [], options: {} };
+        const nxt = next.roles[r] || { checks: [], anycast_vips: [], options: {} };
+        if (!this._jsonEq(cur.checks || [], nxt.checks || [])) {
+          diffs.push({
+            key: `role:${r}:checks`,
+            label: `${r}.checks`,
+            from: cur.checks || [],
+            to: nxt.checks || [],
+            level: mode === "reset" ? "risk" : "warn",
+          });
+        }
+        if (!this._jsonEq(cur.anycast_vips || [], nxt.anycast_vips || [])) {
+          diffs.push({
+            key: `role:${r}:anycast_vips`,
+            label: `${r}.anycast_vips`,
+            from: cur.anycast_vips || [],
+            to: nxt.anycast_vips || [],
+            level: mode === "reset" ? "risk" : "warn",
+          });
+        }
+        if (!this._jsonEq(cur.options || {}, nxt.options || {})) {
+          diffs.push({
+            key: `role:${r}:options`,
+            label: `${r}.options`,
+            from: cur.options || {},
+            to: nxt.options || {},
+            level: mode === "reset" ? "risk" : "warn",
+          });
+        }
+      }
+      if (!this._jsonEq(this.dc.probes || [], next.probes || [])) {
+        diffs.push({
+          key: "probes",
+          label: "probe regions",
+          from: this.dc.probes || [],
+          to: next.probes || [],
+          level: mode === "reset" ? "risk" : "warn",
+        });
+      }
+      return diffs;
+    },
+
+    async _applyTemplateSelective(templateId, preserveKeys) {
+      const keep = new Set((preserveKeys || []).map(String));
+      const meta = Object.assign({}, this.dc.metadata || {});
+      meta.check_template_id = templateId;
+      const tpl = this.templates.find(t => t.template_id === templateId);
+      if (tpl) meta.template = tpl.name;
+
+      const roleOverrides = {};
+      for (const key of keep) {
+        if (!key.startsWith("role:")) continue;
+        const parts = key.split(":");
+        if (parts.length !== 3) continue;
+        const role = parts[1];
+        const field = parts[2];
+        if (!["checks", "anycast_vips", "options"].includes(field)) continue;
+        roleOverrides[role] = roleOverrides[role] || {};
+        roleOverrides[role][field] = true;
+      }
+      meta._role_overrides = roleOverrides;
+      if (keep.has("probes")) meta._probes_override = true;
+      else delete meta._probes_override;
+
+      let probes = this._toArray(this.dc.probes || []);
+      if (!keep.has("probes")) {
+        probes = this._toArray(tpl && tpl.settings ? tpl.settings.probe_region : []);
+      }
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH",
+        body: JSON.stringify({ metadata: meta, probes }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("Template switched (custom preserves applied)", "success");
+        await this.load();
+      }
+    },
+
+    async _applyTemplateKeepOverrides(templateId) {
+      const meta = Object.assign({}, this.dc.metadata || {});
+      meta.check_template_id = templateId;
+      const tpl = this.templates.find(t => t.template_id === templateId);
+      if (tpl) meta.template = tpl.name;
+      meta._role_overrides = Object.assign({}, (this.dc.metadata || {})._role_overrides || {});
+      if (this._isCurrentProbesOverridden()) meta._probes_override = true;
+      else delete meta._probes_override;
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ metadata: meta }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("Template switched (overrides kept)", "success");
+        await this.load();
+      }
+    },
+
+    async _applyTemplateReset(templateId) {
+      const meta = Object.assign({}, this.dc.metadata || {});
+      meta.check_template_id = templateId;
+      const tpl = this.templates.find(t => t.template_id === templateId);
+      if (tpl) meta.template = tpl.name;
+      meta._role_overrides = {};
+      delete meta._probes_override;
+
+      const tplProbe = this._toArray(tpl && tpl.settings ? tpl.settings.probe_region : []);
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH",
+        body: JSON.stringify({ metadata: meta, probes: tplProbe }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast("Template switched (reset to template defaults)", "success");
+        await this.load();
+      }
+    },
+
+    async _saveRoleField(roleName, field, value) {
+      const update = { [roleName]: { [field]: value } };
+      const resp = await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ metadata: { _roles_update: update } }),
+      });
+      if (resp && resp.ok) {
+        Portal.toast(roleName + "." + field + " saved", "success");
+        await this.load();
+      }
+    },
+
+    async addProbeRegion(val) {
+      val = (val || "").trim();
+      if (!val) return;
+      const probes = [...(this.dc.probes || []), val];
+      const meta = Object.assign({}, this.dc.metadata || {});
+      meta._probes_override = true;
+      await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ probes, metadata: meta }),
+      });
+      await this.load();
+    },
+
+    async removeProbeRegion(idx) {
+      const probes = [...(this.dc.probes || [])];
+      probes.splice(idx, 1);
+      const meta = Object.assign({}, this.dc.metadata || {});
+      meta._probes_override = true;
+      await Portal.apiFetch("/api/dcs/" + encodeURIComponent(dcName), {
+        method: "PATCH", body: JSON.stringify({ probes, metadata: meta }),
+      });
+      await this.load();
+    },
+
+    async addAnycast(roleName, val) {
+      val = (val || "").trim();
+      if (!val || !this.dc.roles[roleName]) return;
+      const vips = [...(this.dc.roles[roleName].anycast_vips || []), val];
+      await this._saveRoleField(roleName, "anycast_vips", vips);
+    },
+
+    async removeAnycast(roleName, idx) {
+      if (!this.dc.roles[roleName]) return;
+      const vips = [...(this.dc.roles[roleName].anycast_vips || [])];
+      vips.splice(idx, 1);
+      await this._saveRoleField(roleName, "anycast_vips", vips);
+    },
+
+    async saveOptions(roleName, options) {
+      if (!this.dc.roles[roleName]) return;
+      await this._saveRoleField(roleName, "options", options);
+    },
+
+    init() {
+      window.__dcDetailSaveOptions = (roleName, options) => {
+        this.saveOptions(roleName, options);
+      };
+    },
+
+    async addFeature(roleName, val) {
+      val = (val || "").trim();
+      if (!val || !this.dc.roles[roleName]) return;
+      const checks = this.dc.roles[roleName].checks || [];
+      if (checks.includes(val)) return;
+      await this._saveRoleField(roleName, "checks", [...checks, val]);
+    },
+
+    async removeFeature(roleName, idx) {
+      if (!this.dc.roles[roleName]) return;
+      const checks = [...(this.dc.roles[roleName].checks || [])];
+      checks.splice(idx, 1);
+      await this._saveRoleField(roleName, "checks", checks);
+    },
+  };
+}
+</script>
+{% endblock %}

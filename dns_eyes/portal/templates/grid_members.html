@@ -1,0 +1,668 @@
+{% extends "base.html" %}
+{% block title %}Grid Members{% endblock %}
+{% block topbar_title %}Grid Members{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/grid" class="btn btn-sm">&larr; Grid Overview</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-page-sync', {scope: 'members'})">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Sync
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  /* ── grid-aligned table ──────────────────────────────────── */
+  .mg-cols {
+    display: grid;
+    grid-template-columns:
+      minmax(200px, 2fr)   /* Name       */
+      50px                 /* HA         */
+      minmax(120px, 1.5fr) /* Status     */
+      130px                /* Mgmt IP    */
+      130px                /* LAN IP     */
+      minmax(100px, 1fr)   /* Service    */
+      100px                /* Hardware   */
+      90px                 /* Platform   */
+      80px;                /* Site       */
+    align-items: center;
+    padding: 0 18px;
+    gap: 0 10px;
+  }
+
+  .mg-header {
+    border-bottom: 1px solid var(--border);
+    padding-top: 10px; padding-bottom: 10px;
+    font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--text-muted); font-weight: 600;
+    background: var(--bg-card);
+  }
+  .mg-header > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .member-cards { display: flex; flex-direction: column; gap: 0; }
+
+  .member-card {
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background .12s;
+  }
+  .member-card:hover { background: var(--bg-hover); }
+  .member-card.active { background: rgba(88,166,255,.06); border-left: 3px solid #58a6ff; }
+
+  .mc-row {
+    padding: 12px 0;
+  }
+  .mc-row > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .8rem;
+    color: var(--text-muted);
+  }
+
+  .mc-hostname {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .85rem !important;
+    font-weight: 600;
+    color: var(--text) !important;
+  }
+  .mc-mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .78rem !important;
+    color: var(--text) !important;
+  }
+
+  .svc-badges { display: flex; flex-wrap: wrap; gap: 2px; overflow: hidden; }
+  .svc-badge {
+    display: inline-block;
+    background: rgba(88,166,255,.1);
+    color: #58a6ff;
+    border: 1px solid rgba(88,166,255,.2);
+    border-radius: 4px;
+    padding: 0px 6px;
+    font-size: .7rem;
+    white-space: nowrap;
+  }
+  .lic-badge {
+    display: inline-block;
+    background: rgba(63,185,80,.1);
+    color: #3fb950;
+    border: 1px solid rgba(63,185,80,.2);
+    border-radius: 4px;
+    padding: 0px 6px;
+    font-size: .7rem;
+  }
+
+  .ha-no  { color: var(--text-muted); font-size: .78rem; }
+  .ha-yes { color: #3fb950; font-weight: 600; font-size: .78rem; }
+  .status-ok       { color: #2ea043; font-weight: 600; }
+  .status-warn     { color: #d29922; font-weight: 600; }
+  .status-degraded { color: #db6d28; font-weight: 600; }
+  .status-critical { color: #f85149; font-weight: 600; }
+  .status-offline  { color: #f85149; font-weight: 600; }
+
+  /* status-pill and pill-* classes defined in portal.css */
+
+  /* Clickable stat cards */
+  .stat-card.clickable {
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .stat-card.clickable:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(88,166,255,.12);
+  }
+  .stat-card.card-active {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px rgba(88,166,255,.18);
+    background: rgba(88,166,255,.05);
+  }
+  .stat-card.card-active .stat-label::after {
+    content: ' ●';
+    color: var(--accent);
+  }
+
+  /* Platform badges */
+  .plat-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: .7rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .plat-vnios    { background: rgba(88,166,255,.12); color: #58a6ff; border: 1px solid rgba(88,166,255,.2); }
+  .plat-nios     { background: rgba(63,185,80,.1);  color: #3fb950; border: 1px solid rgba(63,185,80,.2); }
+  .plat-vmware   { background: rgba(97,218,251,.1); color: #61dafc; border: 1px solid rgba(97,218,251,.2); }
+  .plat-openstack{ background: rgba(237,137,54,.1); color: #ed8936; border: 1px solid rgba(237,137,54,.2); }
+  .plat-aws      { background: rgba(255,167,38,.1); color: #ffa726; border: 1px solid rgba(255,167,38,.2); }
+  .plat-azure    { background: rgba(0,120,212,.12); color: #5ea2ef; border: 1px solid rgba(0,120,212,.2); }
+  .plat-flex     { background: rgba(167,103,255,.1);color: #a767ff; border: 1px solid rgba(167,103,255,.2); }
+  .plat-other    { background: var(--bg-hover); color: var(--text-muted); border: 1px solid var(--border); }
+
+  /* ── expanded detail ─────────────────────────────────────── */
+  .mc-detail {
+    padding: 12px 18px 16px 22px;
+    background: rgba(88,166,255,.03);
+    border-bottom: 1px solid var(--border);
+    animation: slideDown .15s ease-out;
+  }
+  @keyframes slideDown {
+    from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 800px; }
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px 24px;
+    font-size: .82rem;
+    margin-bottom: 12px;
+  }
+  .dg-item { display: flex; gap: 8px; padding: 3px 0; }
+  .dg-label { color: var(--text-muted); font-weight: 500; white-space: nowrap; min-width: 110px; }
+  .dg-value { word-break: break-all; }
+  .dg-mono { font-family: 'JetBrains Mono', monospace; font-size: .78rem; }
+
+  .detail-section { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .detail-section-label {
+    font-size: .72rem; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--text-muted); margin-bottom: 6px; font-weight: 600;
+  }
+
+  .sub-table { width: 100%; font-size: .78rem; border-collapse: collapse; max-width: 600px; }
+  .sub-table th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 3px 8px; border-bottom: 1px solid var(--border); }
+  .sub-table td { padding: 3px 8px; }
+  .sub-table td.mono { font-family: 'JetBrains Mono', monospace; font-size: .76rem; }
+
+  .nsgroup-link {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: .82rem; padding: 2px 0; margin-right: 14px;
+    color: var(--accent); text-decoration: none;
+  }
+  .nsgroup-link:hover { text-decoration: underline; }
+
+  /* responsive: stack on narrow screens — drop Mgmt IP, Hardware, Platform, Site */
+  @media (max-width: 1100px) {
+    .mg-cols {
+      grid-template-columns:
+        minmax(160px, 2fr) 40px minmax(100px, 1.5fr) 120px minmax(80px, 1fr);
+    }
+    .mg-cols > :nth-child(4),
+    .mg-cols > :nth-child(7),
+    .mg-cols > :nth-child(8),
+    .mg-cols > :nth-child(9),
+    .mg-header > :nth-child(4),
+    .mg-header > :nth-child(7),
+    .mg-header > :nth-child(8),
+    .mg-header > :nth-child(9) { display: none; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridMembers()" @grid-page-sync.window="syncSection($event.detail.scope)">
+
+  <div class="snapshot-bar" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted);">
+      <span>Viewing snapshot</span>
+      <span class="snap-id" x-text="selectedSnapshotId || 'latest'"></span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="color:var(--text-muted); font-size:.82rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="changeSnapshot()" style="min-width:280px; max-width:380px;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  {# search / filter bar #}
+  <div style="display:flex; gap:10px; margin-bottom:16px; align-items:center; flex-wrap:wrap;">
+    <input type="text" class="input" placeholder="Search hostname / Mgmt IP / LAN IP…"
+      x-model="search" @input.debounce.300ms="filterMembers()" style="max-width:300px;">
+    <select class="input" x-model="filterDc" @change="filterMembers()" style="max-width:160px;">
+      <option value="">All Sites</option>
+      <template x-for="dc in dcOptions" :key="dc">
+        <option :value="dc" x-text="dc"></option>
+      </template>
+    </select>
+    <select class="input" x-model="filterPlatform" @change="filterMembers()" style="max-width:220px;">
+      <option value="">All Platforms</option>
+      <template x-for="platform in platformOptions" :key="platform">
+        <option :value="platform" x-text="platform"></option>
+      </template>
+    </select>
+    <select class="input" x-model="filterStatus" @change="filterMembers()" style="max-width:180px;">
+      <option value="">All Status</option>
+      <template x-for="status in statusOptions" :key="status.value">
+        <option :value="status.value" x-text="status.label"></option>
+      </template>
+    </select>
+    <span style="color:var(--text-muted); font-size:.85rem; margin-left:4px;">
+      <span x-text="filtered.length"></span> / <span x-text="members.length"></span> members
+    </span>
+    <button class="btn btn-sm" @click="openExportMembers()" style="margin-left:auto;" title="Export filtered members to CSV">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.15em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </button>
+  </div>
+
+  {# ── Export Modal ── #}
+  <div x-show="exportOpen" class="exp-modal-backdrop" @click.self="exportOpen = false" x-cloak style="display:none;">
+    <div class="exp-modal-dialog">
+      <div class="exp-modal-header">
+        <span>Export Members CSV</span>
+        <button class="exp-modal-close" @click="exportOpen = false">&times;</button>
+      </div>
+      <div class="exp-modal-body">
+        <div class="exp-modal-meta">
+          <span><strong x-text="_exportRows.length"></strong> rows · <span x-text="exportSelectedCount()"></span> fields selected</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" @click="exportToggleAll(true)">All</button>
+            <button class="btn btn-sm" @click="exportToggleAll(false)">None</button>
+          </div>
+        </div>
+        <div class="exp-fields-grid">
+          <template x-for="f in exportFields" :key="f.key">
+            <label class="exp-field-label">
+              <input type="checkbox" x-model="f.selected">
+              <span x-text="f.label"></span>
+            </label>
+          </template>
+        </div>
+      </div>
+      <div class="exp-modal-footer">
+        <button class="btn" @click="exportOpen = false">Cancel</button>
+        <button class="btn btn-primary" @click="doExport()" :disabled="exportNoneSelected() || _exporting">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span x-text="_exporting ? 'Preparing…' : 'Download CSV'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-grid" style="margin-bottom:16px;">
+    <div class="stat-card clickable" :class="filterStatus === '' ? 'card-active' : ''" @click="setStatusFilter('')" title="Clear status filter — show all">
+      <div class="stat-label">Filtered Members</div>
+      <div class="stat-value" x-text="filtered.length"></div>
+      <div class="stat-sub">Current view after filters</div>
+    </div>
+    <div class="stat-card clickable" :class="filterStatus === 'ok' ? 'card-active' : ''" @click="setStatusFilter('ok')" title="Show only healthy members">
+      <div class="stat-label">Healthy</div>
+      <div class="stat-value ok" x-text="severityCount('ok')"></div>
+      <div class="stat-sub">Running or online</div>
+    </div>
+    <div class="stat-card clickable" :class="filterStatus === 'warn' ? 'card-active' : ''" @click="setStatusFilter('warn')" title="Show only warning members">
+      <div class="stat-label">Warning</div>
+      <div class="stat-value warn" x-text="severityCount('warn')"></div>
+      <div class="stat-sub">Needs attention</div>
+    </div>
+    <div class="stat-card clickable" :class="filterStatus === 'critical' ? 'card-active' : ''" @click="setStatusFilter('critical')" title="Show only critical members">
+      <div class="stat-label">Critical</div>
+      <div class="stat-value fail" x-text="severityCount('critical')"></div>
+      <div class="stat-sub">Failed or error state</div>
+    </div>
+    <div class="stat-card clickable" :class="filterStatus === 'offline' ? 'card-active' : ''" @click="setStatusFilter('offline')" title="Show only offline members">
+      <div class="stat-label">Offline</div>
+      <div class="stat-value fail" x-text="severityCount('offline')"></div>
+      <div class="stat-sub">Unreachable members</div>
+    </div>
+    <div class="stat-card clickable" :class="filterStatus === 'problem' ? 'card-active' : ''" @click="setStatusFilter('problem')" title="Show all problem members (warn + critical + offline)">
+      <div class="stat-label">Problem Members</div>
+      <div class="stat-value fail" x-text="problemCount()"></div>
+      <div class="stat-sub">Warning + critical + offline</div>
+    </div>
+  </div>
+
+  <div class="card" style="overflow:hidden;">
+
+    {# table header #}
+    <div class="mg-cols mg-header">
+      <span>Name</span>
+      <span>HA</span>
+      <span>Status</span>
+      <span title="Management IPv4 (node_info.mgmt_network_setting)">Mgmt IP</span>
+      <span title="LAN/service IPv4 (WAPI ipv4addr)">LAN IP</span>
+      <span>Service</span>
+      <span>Hardware</span>
+      <span>Platform</span>
+      <span>Site</span>
+    </div>
+
+    <div class="member-cards">
+      <template x-for="m in filtered" :key="m.member_ref">
+        <div>
+          {# card row #}
+          <div class="member-card" :class="expanded === m.member_ref ? 'active' : ''" @click="toggle(m.member_ref)">
+            <div class="mc-row mg-cols">
+              <span class="mc-hostname" x-text="m.hostname || m.member_ref"></span>
+              <span :class="haLabel(m.ha_status) === 'No' ? 'ha-no' : 'ha-yes'" x-text="haLabel(m.ha_status)"></span>
+              <span class="status-pill" :class="statusPill(m.status)" x-text="statusShort(m.status)"></span>
+              <span class="mc-mono" x-text="m.mgmt_ipv4 || '—'"></span>
+              <span class="mc-mono" x-text="m.ipv4 || '—'"></span>
+              <span class="svc-badges">
+                <template x-for="s in (m.services || [])" :key="s">
+                  <span class="svc-badge" x-text="s"></span>
+                </template>
+                <span x-show="!(m.services||[]).length" style="color:var(--text-muted);">—</span>
+              </span>
+              <span x-text="m.hw_type || '—'"></span>
+              <template x-if="m.host_platform || m.platform">
+                <span class="plat-badge" :class="platformBadgeClass(m.host_platform || m.platform)" x-text="m.host_platform || m.platform"></span>
+              </template>
+              <span x-show="!m.host_platform && !m.platform" style="color:var(--text-muted);">—</span>
+              <span x-text="m.dc || '—'"></span>
+            </div>
+          </div>
+
+          {# expanded detail #}
+          <div class="mc-detail" x-show="expanded === m.member_ref" x-cloak>
+
+            <div class="detail-grid">
+              <div class="dg-item"><span class="dg-label">Name</span><span class="dg-value dg-mono" x-text="m.hostname || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">HA</span><span class="dg-value" :class="haLabel(m.ha_status)==='No'?'ha-no':'ha-yes'" x-text="haLabel(m.ha_status)"></span></div>
+              <div class="dg-item"><span class="dg-label">Status</span><span class="dg-value" :class="statusClass(m.status)" x-text="m.status || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">Mgmt IP</span><span class="dg-value dg-mono" x-text="m.mgmt_ipv4 || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">LAN IPv4</span><span class="dg-value dg-mono" x-text="m.ipv4 || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">LAN IPv6</span><span class="dg-value dg-mono" x-text="m.ipv6 || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">Service</span>
+                <span class="dg-value">
+                  <template x-for="s in (m.services || [])" :key="s"><span class="svc-badge" x-text="s"></span></template>
+                  <span x-show="!(m.services||[]).length" style="color:var(--text-muted);">—</span>
+                </span>
+              </div>
+              <div class="dg-item"><span class="dg-label">Hardware Type</span><span class="dg-value" x-text="m.hw_type || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">Serial Number</span><span class="dg-value dg-mono" x-text="m.serial_number || '—'"></span></div>
+              <div class="dg-item">
+                <span class="dg-label">Platform</span>
+                <span class="dg-value">
+                  <template x-if="m.host_platform || m.platform">
+                    <span class="plat-badge" :class="platformBadgeClass(m.host_platform || m.platform)" x-text="m.host_platform || m.platform"></span>
+                  </template>
+                  <span x-show="!m.host_platform && !m.platform" style="color:var(--text-muted);">—</span>
+                  <template x-if="m.host_platform && m.platform && m.host_platform !== m.platform">
+                    <span class="plat-badge" :class="platformBadgeClass(m.platform)" x-text="m.platform" style="margin-left:4px;"></span>
+                  </template>
+                </span>
+              </div>
+              <div class="dg-item"><span class="dg-label">Site</span><span class="dg-value" x-text="m.dc || '—'"></span></div>
+              <div class="dg-item"><span class="dg-label">DNS Mode</span><span class="dg-value" x-text="m.service_type_config || '—'"></span></div>
+            </div>
+
+            {# License #}
+            <div class="detail-section">
+              <div class="detail-section-label">License</div>
+              <div x-show="!(m.licenses||[]).length" style="color:var(--text-muted); font-size:.82rem;">—</div>
+              <table class="sub-table" x-show="(m.licenses||[]).length > 0">
+                <thead><tr><th>Type</th><th>Type Detail</th><th>Expiration</th></tr></thead>
+                <tbody>
+                  <template x-for="lic in (m.licenses || [])" :key="lic.type + (lic.type_detail||'')">
+                    <tr>
+                      <td><span class="lic-badge" x-text="lic.type"></span></td>
+                      <td x-text="lic.type_detail || 'Null'"></td>
+                      <td x-text="lic.expiration || '—'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
+            {# Anycast #}
+            <div class="detail-section">
+              <div class="detail-section-label" style="display:flex; align-items:center; gap:10px;">
+                <span>Anycast</span>
+                <template x-if="(m.anycast||[]).length > 0">
+                  <span style="font-size:.72rem; font-weight:400; text-transform:none; letter-spacing:0; color:var(--text-muted);">
+                    <span style="color:#3fb950; font-weight:600;"
+                          x-text="(m.anycast||[]).filter(a => (a.bgp||'').toLowerCase() === 'enable').length"></span>
+                    enabled&thinsp;/&thinsp;<span x-text="(m.anycast||[]).length"></span> total
+                  </span>
+                </template>
+              </div>
+              <div x-show="!(m.anycast||[]).length" style="color:var(--text-muted); font-size:.82rem;">—</div>
+              <table class="sub-table" x-show="(m.anycast||[]).length > 0">
+                <thead>
+                  <tr>
+                    <th style="width:18px;"></th>
+                    <th>Address</th>
+                    <th>BGP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="a in (m.anycast || []).slice().sort((x,y) => {
+                    const xe = (x.bgp||'').toLowerCase() === 'enable';
+                    const ye = (y.bgp||'').toLowerCase() === 'enable';
+                    return xe === ye ? 0 : xe ? -1 : 1;
+                  })" :key="a.address">
+                    <tr :style="(a.bgp||'').toLowerCase() !== 'enable' ? 'opacity:.5' : ''">
+                      <td style="padding-right:2px;">
+                        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; vertical-align:middle;"
+                              :style="(a.bgp||'').toLowerCase() === 'enable'
+                                ? 'background:#3fb950; box-shadow:0 0 4px rgba(63,185,80,.5);'
+                                : 'background:var(--text-dim, #484f58);'">
+                        </span>
+                      </td>
+                      <td class="mono" x-text="a.address"></td>
+                      <td>
+                        <template x-if="(a.bgp||'').toLowerCase() === 'enable'">
+                          <span style="display:inline-flex; align-items:center; gap:4px;
+                                       background:rgba(63,185,80,.1); color:#3fb950;
+                                       border:1px solid rgba(63,185,80,.25);
+                                       border-radius:4px; padding:1px 7px; font-size:.7rem; font-weight:600;">
+                            BGP On
+                          </span>
+                        </template>
+                        <template x-if="(a.bgp||'').toLowerCase() !== 'enable'">
+                          <span style="display:inline-flex; align-items:center; gap:4px;
+                                       background:rgba(110,118,129,.1); color:var(--text-muted);
+                                       border:1px solid rgba(110,118,129,.2);
+                                       border-radius:4px; padding:1px 7px; font-size:.7rem; font-weight:600;">
+                            BGP Off
+                          </span>
+                        </template>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
+            {# NS Groups #}
+            <div class="detail-section">
+              <div class="detail-section-label" style="color:#d29922;">
+                NS Groups (<span x-text="(m.nsgroups || []).length"></span>)
+              </div>
+              <div x-show="!(m.nsgroups||[]).length" style="color:var(--text-muted); font-size:.82rem;">Not in any NS Group</div>
+              <div style="display:flex; flex-wrap:wrap; gap:4px 0;">
+                <template x-for="g in (m.nsgroups || [])" :key="g">
+                  <a :href="'/portal/grid/nsgroups?group=' + encodeURIComponent(g)" class="nsgroup-link">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="5" r="3"/><line x1="12" y1="8" x2="12" y2="11"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="6.7" y1="17.3" x2="10" y2="13"/><line x1="17.3" y1="17.3" x2="14" y2="13"/></svg>
+                    <span x-text="g"></span>
+                  </a>
+                </template>
+              </div>
+            </div>
+
+            {# Member Ref #}
+            <div class="detail-section">
+              <div class="detail-section-label">Member Ref</div>
+              <div class="dg-mono" style="font-size:.72rem; color:var(--text-muted); word-break:break-all;" x-text="m.member_ref"></div>
+            </div>
+
+          </div>
+        </div>
+      </template>
+
+      <div x-show="filtered.length === 0 && !loading" style="padding:32px; text-align:center; color:var(--text-muted);">
+        No members found.
+      </div>
+      <div x-show="loading" style="padding:32px; text-align:center; color:var(--text-muted);">
+        Loading…
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function gridMembers() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    ...Portal.exportMixin(),
+    members: [],
+    filtered: [],
+    dcOptions: [],
+    platformOptions: [],
+    statusOptions: [],
+    expanded: null,
+    search: "",
+    filterDc: "",
+    filterPlatform: "",
+    filterStatus: "",
+    loading: true,
+
+    haLabel(ha) {
+      if (!ha) return '—';
+      const u = ha.toUpperCase();
+      if (u === 'NOT_CONFIGURED') return 'No';
+      if (u === 'ACTIVE') return 'Active';
+      if (u === 'PASSIVE') return 'Passive';
+      return ha;
+    },
+
+    statusSeverity(s) {
+      if (!s) return 'ok';
+      const lo = s.toLowerCase();
+      if (lo === 'offline') return 'offline';
+      if (lo === 'running' || lo === 'online') return 'ok';
+      if (lo.includes('failed') || lo.includes('error')) return 'critical';
+      const pctMatch = s.match(/(\d+)%/);
+      if (pctMatch) {
+        const pct = parseInt(pctMatch[1], 10);
+        if (pct >= 100) return 'critical';
+        return 'warn';
+      }
+      if (lo.includes('warning') || lo.includes('threshold') || lo.includes('synchronization')) return 'warn';
+      return 'warn';
+    },
+    statusClass(s) {
+      return 'status-' + this.statusSeverity(s);
+    },
+    statusPill(s) {
+      return 'pill-' + this.statusSeverity(s);
+    },
+    statusShort(s) {
+      if (!s) return '—';
+      if (s === 'Running' || s === 'Offline') return s;
+      if (s.length > 30) return s.substring(0, 30) + '…';
+      return s;
+    },
+    statusFilterLabel(v) {
+      const labels = {
+        ok: 'Healthy',
+        warn: 'Warning',
+        critical: 'Critical',
+        offline: 'Offline',
+      };
+      return labels[v] || v;
+    },
+    severityCount(level) {
+      return this.filtered.filter(m => this.statusSeverity(m.status) === level).length;
+    },
+    problemCount() {
+      return this.filtered.filter(m => this.statusSeverity(m.status) !== 'ok').length;
+    },
+
+    setStatusFilter(level) {
+      this.filterStatus = this.filterStatus === level ? '' : level;
+      this.filterMembers();
+    },
+
+    platformBadgeClass(p) {
+      if (!p) return 'plat-other';
+      const lo = p.toLowerCase();
+      if (lo.includes('vnios') || lo === 'vnios') return 'plat-vnios';
+      if (lo.includes('flex')) return 'plat-flex';
+      if (lo.includes('nios')) return 'plat-nios';
+      if (lo.includes('vmware') || lo.includes('vsphere') || lo.includes('esxi')) return 'plat-vmware';
+      if (lo.includes('openstack')) return 'plat-openstack';
+      if (lo.includes('aws') || lo.includes('amazon')) return 'plat-aws';
+      if (lo.includes('azure')) return 'plat-azure';
+      return 'plat-other';
+    },
+
+    async init() {
+      await this.initSnapshotPicker();
+      await this.load();
+      // Deep-link: ?member=hostname pre-fills the search filter
+      const params = new URLSearchParams(window.location.search);
+      const memberParam = params.get('member');
+      if (memberParam) {
+        this.search = memberParam;
+        this.filterMembers();
+      }
+    },
+
+    async load() {
+      this.loading = true;
+      this.expanded = null;
+      this.members = await Portal.fetchAllGridMembers(this.selectedSnapshotId);
+      this.dcOptions = [...new Set(this.members.map(m => m.dc).filter(Boolean))].sort();
+      this.platformOptions = [
+        ...new Set(this.members.map(m => (m.host_platform || m.platform || "").trim()).filter(Boolean)),
+      ].sort();
+      this.statusOptions = [...new Set(this.members.map(m => this.statusSeverity(m.status)))]
+        .filter(Boolean)
+        .map((value) => ({ value, label: this.statusFilterLabel(value) }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      this.filterMembers();
+      this.loading = false;
+    },
+
+    filterMembers() {
+      const q = this.search.toLowerCase().trim();
+      const dc = this.filterDc;
+      const platform = this.filterPlatform;
+      const status = this.filterStatus;
+      this.filtered = this.members.filter(m => {
+        const matchQ = !q
+          || (m.hostname||"").toLowerCase().includes(q)
+          || (m.member_ref||"").toLowerCase().includes(q)
+          || (m.ipv4||"").includes(q)
+          || (m.mgmt_ipv4||"").includes(q);
+        const matchDc = !dc || m.dc === dc;
+        const matchPlatform = !platform || ((m.host_platform || m.platform || "").trim() === platform);
+        const matchStatus = !status
+          || (status === 'problem' ? this.statusSeverity(m.status) !== 'ok' : this.statusSeverity(m.status) === status);
+        return matchQ && matchDc && matchPlatform && matchStatus;
+      });
+    },
+
+    toggle(ref) {
+      this.expanded = this.expanded === ref ? null : ref;
+    },
+
+    openExportMembers() {
+      const self = this;
+      const fields = [
+        { key: 'hostname',        label: 'Hostname',        get: m => m.hostname || m.member_ref || '' },
+        { key: 'mgmt_ipv4',       label: 'Mgmt IP' },
+        { key: 'ipv4',            label: 'LAN IPv4' },
+        { key: 'ipv6',            label: 'LAN IPv6' },
+        { key: 'status',          label: 'Status' },
+        { key: 'ha_status',       label: 'HA Status',       get: m => self.haLabel(m.ha_status) },
+        { key: 'hw_type',         label: 'Hardware' },
+        { key: 'platform',        label: 'Platform',        get: m => m.host_platform || m.platform || '' },
+        { key: 'dc',              label: 'Site' },
+        { key: 'services',        label: 'Services',        get: m => (m.services || []).join('; ') },
+        { key: 'licenses',        label: 'License Types',   get: m => (m.licenses || []).map(l => l.type).join('; ') },
+        { key: 'license_expiry',  label: 'License Expiry',  get: m => (m.licenses || []).map(l => l.type + ': ' + (l.expiration || 'N/A')).join(' | ') },
+        { key: 'anycast',         label: 'Anycast',         get: m => (m.anycast || []).map(a => a.address).join('; ') },
+        { key: 'nsgroups',        label: 'NS Groups',       get: m => (m.nsgroups || []).join('; ') },
+        { key: 'member_ref',      label: 'Member Ref' },
+      ];
+      const date = new Date().toISOString().slice(0, 10);
+      this.openExport(`grid-members-${date}.csv`, fields, this.filtered);
+    },
+  };
+}
+</script>
+{% endblock %}

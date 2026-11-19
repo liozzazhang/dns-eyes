@@ -1,0 +1,102 @@
+# dns-eyes.yaml — Unified configuration for dns-eyes
+#
+# Place this file at the project root (or any parent directory).
+# Auto-discovered as: dns-eyes.yaml / dns-eyes.yml / .dns-eyes.yaml
+# Or set: DNS_EYES_CONFIG=/path/to/dns-eyes.yaml
+# Or pass: dns-eyes --config /path/to/dns-eyes.yaml
+
+# ── Legacy verification config paths ────────────────────────────────
+verification:
+  config: config/verify.yaml
+  ssh_profiles: config/ssh_profiles.yaml
+
+# ── DC data root (when dc/ lives in a different repository) ─────────
+# dc_root: /path/to/infoblox-dc-config/dc
+
+# ── Data store ──────────────────────────────────────────────────────
+# Single database for ALL persistent data: runs, DC configs, users, alerts.
+store:
+  backend: sqlite                # sqlite | postgresql | mongodb
+  sqlite:
+    path: dns_eyes.db
+  # postgresql:
+  #   dsn: postgresql://dns_eyes@localhost:5432/dns_eyes
+  # mongodb:
+  #   uri: mongodb://localhost:27017
+  #   database: dns_eyes
+
+# ── Static report generation ────────────────────────────────────────
+# Generates offline HTML reports (GitHub Pages or run-store based).
+# This is NOT the live website portal — see "portal" below.
+report:
+  output_dir: docs               # where report index pages are written
+  layout: ghpages                # ghpages (docs/ structure) | report (store-based)
+  max_per_dc: 20
+  # reports_dir: docs/src        # override: where verify-<dc>-<ts>.html lives
+
+# ── Website portal (live dashboard) ─────────────────────────────────
+# Served by `dns-eyes serve`, backed by the store.
+portal:
+  enabled: false
+  host: 0.0.0.0
+  port: 8080
+  # secret_key: ""               # set in env: DNS_EYES_SECRET_KEY
+  health_check_interval: 30       # DC health poll interval (seconds)
+  probe_check_interval: 300       # probe TCP banner check interval
+  probe_health_enabled: true      # deep SSH health check (actual connection)
+  probe_health_interval: 1800     # SSH health check interval (default 30min)
+  health_history_retention_days: 90
+  # TLS / HTTPS (requires cert + key files)
+  tls:
+    enabled: false
+    certfile: ""                  # path to PEM certificate file
+    keyfile: ""                   # path to PEM private key file
+  # Automated verification scheduler
+  scheduler:
+    enabled: false
+    max_concurrent_runs: 2
+    default_interval: 300
+    run_timeout: 600
+    poll_interval: 10
+
+# ── Authentication & RBAC (website portal) ──────────────────────────
+auth:
+  login_required: true             # set false to allow anonymous access
+  admin_user: admin                # admin username (auto-created on first startup)
+  admin_email: ""                  # optional, for notifications / display
+  admin_default_password: dns-eyes-admin  # change after first login!
+  session_timeout_minutes: 480     # 8 hours
+  allow_registration: false        # self-service registration
+  # SAML SSO via py-duo (pip install '.[sso]'); local login stays available.
+  sso:
+    enabled: false
+    idp_metadata_url: ""           # IdP metadata URL
+    domain: ""                     # public origin of this portal, e.g. https://dns-eyes.example.com
+    group_attribute: member_of     # assertion attribute(s) carrying group membership
+
+# ── Infoblox Grid inventory (read-only) ─────────────────────────────
+infoblox:
+  wapi:
+    base_url: ""                   # e.g. https://gm.example.com/wapi
+    version: "v2.13"
+    verify_tls: true
+    username_env: INFOBLOX_WAPI_USERNAME
+    password_env: INFOBLOX_WAPI_PASSWORD
+  # Per-member static licenses are not in WAPI; they are read over SSH from the GM.
+  gm_ssh:
+    host: ""
+    user: admin
+    password_env: INFOBLOX_GM_SSH_PASSWORD
+  sync:
+    enabled: false
+    interval_seconds: 1800
+    snapshot_retention: 5
+
+# ── Notifications (planned) ─────────────────────────────────────────
+notifications:
+  webex:
+    enabled: false
+    room_id: ""
+  # webhook:
+  #   enabled: false
+  #   url: ""

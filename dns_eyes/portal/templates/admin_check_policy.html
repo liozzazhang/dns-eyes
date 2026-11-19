@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}Check Policy{% endblock %}
+{% block topbar_title %}Check Policy{% endblock %}
+
+{% block head %}
+<style>
+  .cp-scope { padding: 10px 16px; font-size: 0.8rem; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+  .cp-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cp-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px;
+    border-radius: 10px; font-size: 0.74rem; background: var(--bg-deep); border: 1px solid var(--border);
+  }
+  .cp-pill .n { color: var(--text-muted); }
+  .cp-dim { color: var(--text-dim); font-size: 0.78rem; }
+  .cp-warn { color: var(--warn); font-size: 0.78rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="checkPolicyList()" x-init="load()">
+  <div class="card">
+    <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>Check Policy per DC <span class="badge badge-neutral" x-text="rows.length + ' DCs'"></span></span>
+    </div>
+    <div class="cp-scope">
+      What each DC's Infoblox members are checked for: the check template, the anycast VIPs, features and
+      options of each role, and which probe regions run the checks.
+      Location and enabled state are on <a href="/portal/admin/dcs">DC Sites</a>;
+      the members come from <code>compute.yaml</code> in git.
+    </div>
+    <div class="card-body" style="padding:0;">
+      <template x-if="loading">
+        <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
+      </template>
+      <template x-if="!loading && !rows.length">
+        <div class="empty-state">
+          <h3>No DCs yet</h3>
+          <p>Add one on <a href="/portal/admin/dcs">DC Sites</a>.</p>
+        </div>
+      </template>
+      <table class="data-table" x-show="!loading && rows.length" x-cloak>
+        <thead>
+          <tr>
+            <th>DC</th>
+            <th>Template</th>
+            <th>Roles · checks</th>
+            <th title="Fields this DC sets itself instead of taking them from the template">Overrides</th>
+            <th>Probe Regions</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="row in rows" :key="row.dc_name">
+            <tr>
+              <td style="font-weight:600;">
+                <a :href="'/portal/admin/check-policy/' + encodeURIComponent(row.dc_name)" x-text="row.dc_name.toUpperCase()"></a>
+              </td>
+              <td>
+                <template x-if="!row.loaded"><span class="cp-warn">could not load</span></template>
+                <template x-if="row.loaded && !row.template"><span class="cp-dim">none (custom)</span></template>
+                <template x-if="row.loaded && row.template">
+                  <span :class="{'cp-warn': row.template.missing}"
+                        :title="row.template.missing ? 'Template not found (may have been deleted)' : ''"
+                        x-text="row.template.name + (row.template.missing ? ' (missing)' : '')"></span>
+                </template>
+              </td>
+              <td>
+                <div class="cp-pills">
+                  <template x-for="role in row.roles" :key="role.name">
+                    <span class="cp-pill" :title="role.vips + ' anycast VIP(s)'">
+                      <span x-text="role.name.toUpperCase()"></span>
+                      <span class="n" x-text="role.checks"></span>
+                    </span>
+                  </template>
+                  <span class="cp-dim" x-show="row.loaded && !row.roles.length">no roles</span>
+                </div>
+              </td>
+              <td>
+                <span class="badge badge-warn" x-show="row.overrides" x-text="row.overrides"></span>
+                <span class="cp-dim" x-show="!row.overrides">—</span>
+              </td>
+              <td>
+                <div class="cp-pills">
+                  <template x-for="probe in row.probes" :key="probe">
+                    <span class="cp-pill" x-text="probe"></span>
+                  </template>
+                  <span class="cp-dim" x-show="row.loaded && !row.probes.length">none</span>
+                </div>
+              </td>
+              <td>
+                <span class="badge" :class="row.enabled ? 'badge-ok' : 'badge-neutral'"
+                      :title="row.enabled ? '' : 'A disabled DC is not checked'"
+                      x-text="row.enabled ? 'Enabled' : 'Disabled'"></span>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function checkPolicyList() {
+  return {
+    rows: [],
+    templates: [],
+    templatesKnown: false,
+    loading: true,
+    async load() {
+      if (!await Portal.requireModule("datacenters")) return;
+      this.loading = true;
+      const [dcsResp, tplResp] = await Promise.all([
+        Portal.apiFetch("/api/dcs?all_dcs=true"),
+        Portal.apiFetch("/api/check-templates"),
+      ]);
+      const dcs = dcsResp && dcsResp.ok ? await dcsResp.json() : [];
+      this.templatesKnown = !!(tplResp && tplResp.ok);
+      this.templates = this.templatesKnown ? await tplResp.json() : [];
+      this.rows = await Promise.all(dcs.map(dc => this.policyRow(dc)));
+      this.loading = false;
+    },
+    // The same two reads as the detail page: roles and probes as resolved
+    // against the template, the template link and overrides as stored.
+    async policyRow(summary) {
+      const base = "/api/dcs/" + encodeURIComponent(summary.dc_name);
+      const [resolvedResp, rawResp] = await Promise.all([
+        Portal.apiFetch(base),
+        Portal.apiFetch(base + "?raw=true"),
+      ]);
+      const resolved = resolvedResp && resolvedResp.ok ? await resolvedResp.json() : null;
+      const raw = rawResp && rawResp.ok ? await rawResp.json() : null;
+      const meta = (raw && raw.metadata) || {};
+      let overrides = meta._probes_override ? 1 : 0;
+      for (const fields of Object.values(meta._role_overrides || {})) {
+        overrides += Object.values(fields || {}).filter(Boolean).length;
+      }
+      return {
+        dc_name: summary.dc_name,
+        enabled: summary.enabled,
+        loaded: !!(resolved && raw),
+        template: this.templateOf(meta),
+        roles: Object.entries((resolved && resolved.roles) || {}).map(([name, role]) => ({
+          name,
+          checks: (role.checks || []).length,
+          vips: (role.anycast_vips || []).length,
+        })),
+        overrides,
+        probes: (resolved && resolved.probes) || [],
+      };
+    },
+    templateOf(meta) {
+      const ref = meta.check_template_id || meta.template;
+      if (!ref) return null;
+      if (!this.templatesKnown) return { name: meta.template || meta.check_template_id, missing: false };
+      const found = (meta.check_template_id && this.templates.find(t => t.template_id === meta.check_template_id))
+        || (meta.template && this.templates.find(t => t.name === meta.template));
+      return found ? { name: found.name, missing: false } : { name: meta.template || meta.check_template_id, missing: true };
+    },
+  };
+}
+</script>
+{% endblock %}

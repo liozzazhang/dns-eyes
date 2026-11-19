@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Data Centers{% endblock %}
+{% block topbar_title %}Data Centers{% endblock %}
+{% block topbar_actions %}
+  <label style="display:flex; align-items:center; gap:6px; font-size:0.85rem; color:var(--text-muted); cursor:pointer;">
+    <input type="checkbox" x-data x-on:change="document.querySelector('[x-data=dcList]') && Alpine.evaluate(document.querySelector('[x-data]'), 'toggleAll()')">
+    Show disabled
+  </label>
+{% endblock %}
+
+{% block head %}
+<style>
+  .region-group { margin-bottom: 28px; }
+  .region-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .region-name { font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); }
+  .region-count { font-size: 0.72rem; color: var(--text-dim); background: var(--bg-surface); padding: 2px 8px; border-radius: 10px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="dcList()" x-init="load()">
+  <template x-if="dcs.length === 0 && !loading">
+    <div class="empty-state">
+      <h3>No data centers configured</h3>
+      <p>Import DCs via <code>dns-eyes dc import-all --config verify.yaml</code></p>
+    </div>
+  </template>
+
+  <template x-for="group in regionGroups" :key="group.region">
+    <div class="region-group">
+      <div class="region-header">
+        <span class="region-name" x-text="group.region || 'No Region'"></span>
+        <span class="region-count" x-text="group.dcs.length + ' DC' + (group.dcs.length !== 1 ? 's' : '')"></span>
+      </div>
+      <div class="dc-grid">
+        <template x-for="dc in group.dcs" :key="dc.dc_name">
+          <a :href="'/portal/dc/' + dc.dc_name" class="dc-card"
+             @mouseenter="showHealthTip($event, dc)" @mouseleave="hideHealthTip()">
+            <div class="dc-card-header">
+              <span class="dc-card-name" x-text="dc.dc_name.toUpperCase()"></span>
+              <span class="badge health-link" :class="healthBadgeClass(dc._health)"
+                @click.prevent.stop="window.location='/portal/check-results'"
+                x-text="dc._health"></span>
+            </div>
+            <div class="dc-card-region" x-text="dc.region || 'No region'"></div>
+            <div class="dc-card-stats">
+              <span><strong x-text="dc.role_count"></strong> roles</span>
+              <span><strong x-text="dc.instance_count"></strong> instances</span>
+              <template x-if="dc._checks_total > 0">
+                <span><strong x-text="dc._checks_passed + '/' + dc._checks_total"></strong> checks</span>
+              </template>
+            </div>
+          </a>
+        </template>
+      </div>
+    </div>
+  </template>
+</div>
+<div id="health-tip" class="health-tooltip"></div>
+
+<script>
+function dcList() {
+  return {
+    loading: true, dcs: [], showAll: false, statusMap: {},
+    get filteredDcs() { return this.showAll ? this.dcs : this.dcs.filter(d => d.enabled); },
+    get regionGroups() {
+      const map = {};
+      for (const dc of this.filteredDcs) { const r = dc.region || ""; if (!map[r]) map[r] = []; map[r].push(dc); }
+      return Object.keys(map).sort().map(r => ({ region: r, dcs: map[r] }));
+    },
+    toggleAll() { this.showAll = !this.showAll; },
+    healthBadgeClass(h) {
+      if (h === "healthy") return "badge-ok";
+      if (h === "degraded") return "badge-warn";
+      if (h === "critical") return "badge-fail";
+      return "badge-neutral";
+    },
+    showHealthTip, hideHealthTip,
+    async load() {
+      this.loading = true;
+      const [dcResp, statusResp] = await Promise.all([
+        Portal.apiFetch("/api/dcs?all_dcs=true"), Portal.apiFetch("/api/status"),
+      ]);
+      if (statusResp && statusResp.ok) {
+        const sd = await statusResp.json();
+        for (const s of (sd.statuses||[])) this.statusMap[s.dc_name] = s;
+      }
+      if (dcResp && dcResp.ok) {
+        this.dcs = (await dcResp.json()).map(dc => {
+          const st = this.statusMap[dc.dc_name];
+          return { ...dc, _health: st ? st.health : (dc.enabled ? "unknown" : "disabled"), _checks_total: st ? st.checks_total : 0, _checks_passed: st ? st.checks_passed : 0, _details: st ? (st.details||{}) : {} };
+        });
+      }
+      this.loading = false;
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,148 @@
+{% extends "base.html.j2" %}
+
+{% block title %}{{ run.dc_filter or "all" }} — dns-eyes report{% endblock %}
+
+{% block nav %}
+  <a href="index.html">← Portal</a>
+  <span class="meta">Run {{ run.run_id }} · {{ run.started_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+{% endblock %}
+
+{% block extra_head %}
+<style>
+  .latency-badge {
+    display: inline-block; padding: 0.1em 0.5em; border-radius: 4px;
+    font-size: 0.75rem; font-weight: 600; font-family: "JetBrains Mono", monospace;
+    white-space: nowrap;
+  }
+  .latency-good { background: var(--green-bg); color: var(--green); }
+  .latency-warn { background: var(--amber-bg); color: var(--amber); }
+  .latency-slow { background: var(--red-bg); color: var(--red); }
+  .dns-fail-kw {
+    display: inline-block; padding: 1px 5px; border-radius: 3px;
+    background: rgba(239,68,68,.18); color: var(--red);
+    font-weight: 700; font-family: "JetBrains Mono", monospace;
+    font-size: 0.75rem; letter-spacing: 0.3px;
+  }
+  tr.sub-fail-row td { background: rgba(239,68,68,.06); }
+  tr.sub-fail-row td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+</style>
+{% endblock %}
+
+{% macro latency_pill(ms) %}
+{% if ms is not none %}
+  {% if ms <= 100 %}
+  <span class="latency-badge latency-good">{{ "%.0f"|format(ms) }}ms</span>
+  {% elif ms <= 1000 %}
+  <span class="latency-badge latency-warn">{{ "%.0f"|format(ms) }}ms</span>
+  {% else %}
+  <span class="latency-badge latency-slow">{{ "%.0f"|format(ms) }}ms</span>
+  {% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro fail_keyword(detail) %}
+{%- if detail -%}
+  {%- if 'SERVFAIL' in detail -%}<span class="dns-fail-kw">SERVFAIL</span>
+  {%- elif 'NXDOMAIN' in detail -%}<span class="dns-fail-kw">NXDOMAIN</span>
+  {%- elif 'REFUSED' in detail -%}<span class="dns-fail-kw">REFUSED</span>
+  {%- elif 'NOTIMP' in detail -%}<span class="dns-fail-kw">NOTIMP</span>
+  {%- elif 'FORMERR' in detail -%}<span class="dns-fail-kw">FORMERR</span>
+  {%- elif 'timed out' in detail|lower -%}<span class="dns-fail-kw">TIMEOUT</span>
+  {%- elif 'no servers could be reached' in detail|lower -%}<span class="dns-fail-kw">NO RESPONSE</span>
+  {%- else -%}<span class="dns-fail-kw">FAIL</span>
+  {%- endif -%}
+{%- else -%}<span class="dns-fail-kw">FAIL</span>
+{%- endif -%}
+{% endmacro %}
+
+{% block content %}
+<h1>
+  <span class="badge badge-{{ run.status }}">{{ run.status }}</span>
+  Verification: {{ run.dc_filter or "all DCs" }}
+</h1>
+
+{# ── Summary stats ─────────────────────────────────────────────── #}
+{% set ns = namespace(total=0, ok=0, fail=0, skip=0) %}
+{% for dc in run.dcs.values() %}
+  {% for role in dc.roles.values() %}
+    {% for feat in role.features.values() %}
+      {% set ns.total = ns.total + 1 %}
+      {% if feat.status == "success" %}{% set ns.ok = ns.ok + 1 %}
+      {% elif feat.status == "failure" %}{% set ns.fail = ns.fail + 1 %}
+      {% else %}{% set ns.skip = ns.skip + 1 %}{% endif %}
+    {% endfor %}
+  {% endfor %}
+{% endfor %}
+
+<div class="summary-grid">
+  <div class="stat-card"><div class="value">{{ run.dcs | length }}</div><div class="label">DCs</div></div>
+  <div class="stat-card"><div class="value">{{ ns.total }}</div><div class="label">Checks</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--green)">{{ ns.ok }}</div><div class="label">Passed</div></div>
+  <div class="stat-card"><div class="value" style="color:var(--red)">{{ ns.fail }}</div><div class="label">Failed</div></div>
+  {% if ns.skip %}<div class="stat-card"><div class="value" style="color:var(--amber)">{{ ns.skip }}</div><div class="label">Skipped</div></div>{% endif %}
+</div>
+
+{# ── Per-DC cards ──────────────────────────────────────────────── #}
+{% for dc_name, dc in run.dcs.items() | sort %}
+<div class="card">
+  <div class="card-header">
+    <h2>DC: {{ dc_name }} <span class="badge badge-{{ dc.status }}">{{ dc.status }}</span></h2>
+  </div>
+
+  {% for role_name, role in dc.roles.items() | sort %}
+  <details{% if role.status == 'failure' %} open{% endif %}>
+    <summary>
+      <span class="badge badge-{{ role.status }}">{{ role.status }}</span>
+      {{ role_name }}
+      {% if role.error %}<span class="meta"> — {{ role.error }}</span>{% endif %}
+    </summary>
+
+    <table>
+      <thead><tr><th>Feature</th><th>Status</th><th>Message</th><th>Subchecks</th></tr></thead>
+      <tbody>
+      {% for feat_id, feat in role.features.items() | sort %}
+      <tr>
+        <td><strong>{{ feat_id }}</strong></td>
+        <td><span class="badge badge-{{ feat.status }}">{{ feat.status }}</span></td>
+        <td>{{ feat.message }}</td>
+        <td>{{ feat.subchecks | length }}</td>
+      </tr>
+      {% if feat.subchecks %}
+      <tr>
+        <td colspan="4" style="padding:0 0 0 2rem;">
+          <table>
+            <thead><tr><th>Name</th><th>Status</th><th>Latency</th><th>Detail</th></tr></thead>
+            <tbody>
+            {% for sub in feat.subchecks | sort(attribute='status', reverse=true) %}
+            <tr{% if sub.status != 'success' %} class="sub-fail-row"{% endif %}>
+              <td>{{ sub.name }}</td>
+              <td>
+                <span class="badge badge-{{ sub.status }}">{{ sub.status }}</span>
+                {% if sub.status != 'success' %} {{ fail_keyword(sub.detail) }}{% endif %}
+              </td>
+              <td>{{ latency_pill(sub.latency_ms) }}</td>
+              <td>{% if sub.detail %}<details{% if sub.status != 'success' %} open{% endif %}><summary>show</summary><div class="detail-text">{{ sub.detail }}</div></details>{% endif %}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endfor %}
+</div>
+{% endfor %}
+
+<script>
+document.querySelectorAll('.sub-fail-row .detail-text').forEach(el => {
+  const kw = /\b(SERVFAIL|NXDOMAIN|REFUSED|TIMEOUT|NOTIMP|FORMERR|timed out|connection refused|no servers could be reached)\b/gi;
+  el.innerHTML = el.textContent
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(kw, '<span style="background:rgba(239,68,68,.22);color:var(--red);font-weight:700;padding:0 2px;border-radius:2px;">$1</span>');
+});
+</script>
+{% endblock %}

@@ -1,0 +1,49 @@
+{# Quadlet unit: podman's native systemd integration.
+   Used instead of a compose file because `podman compose` is only a shim that
+   shells out to an external provider (docker-compose / podman-compose), and on
+   a locked-down RHEL-family host neither binary exists nor is packaged in the
+   configured repos.  Quadlet ships with podman itself, so there is nothing to
+   install, and systemd handles restart and boot persistence.
+
+   systemd generates dns-eyes.service from this file at daemon-reload. #}
+{% set rw_opts = (':' ~ selinux_relabel_flag) if selinux_relabel_flag else '' %}
+{% set ro_opts = ':ro' ~ ((',' ~ selinux_relabel_flag) if selinux_relabel_flag else '') %}
+[Unit]
+Description=dns-eyes portal
+Documentation=https://github.com/liozzazhang/dns-eyes
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=dns-eyes
+Image={{ dns_eyes_image }}
+PublishPort={{ dns_eyes_port }}:8080
+EnvironmentFile={{ dns_eyes_install_dir }}/.env
+{% if dns_eyes_forwarded_allow_ips %}
+{# Behind an HTTPS reverse proxy uvicorn must trust X-Forwarded-Proto, otherwise
+   it builds http:// redirects that browsers block as mixed content. #}
+Environment=FORWARDED_ALLOW_IPS={{ dns_eyes_forwarded_allow_ips }}
+{% endif %}
+Volume={{ dns_eyes_data_dir }}:/app/data{{ rw_opts }}
+Volume={{ dns_eyes_backup_dir }}:/app/backups{{ rw_opts }}
+Volume={{ dns_eyes_reports_dir }}:/app/docs/src{{ rw_opts }}
+Volume={{ dns_eyes_install_dir }}/config/ssh_profiles.yaml:/app/config/ssh_profiles.yaml{{ ro_opts }}
+Volume={{ dns_eyes_install_dir }}/config/.secret:/app/config/.secret{{ ro_opts }}
+# Quadlet runs the container with --rm, which deletes the default k8s-file log
+# along with it — a crash-looping container would leave nothing to debug.
+# journald keeps the output under `journalctl -u dns-eyes`.
+LogDriver=journald
+HealthCmd=curl -fsS http://localhost:8080/health
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=20s
+
+[Service]
+Restart=always
+# The image is pre-pulled by the playbook, but a cold start on a slow registry
+# still needs more than systemd's default 90s.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target default.target

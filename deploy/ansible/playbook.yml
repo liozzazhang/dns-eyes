@@ -1,0 +1,6 @@
+---
+- name: Deploy dns-eyes container
+  hosts: dns_eyes
+  become: true
+  roles:
+    - dns-eyes

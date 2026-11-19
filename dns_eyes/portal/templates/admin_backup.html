@@ -1,0 +1,424 @@
+{% extends "base.html" %}
+{% block title %}Backup Management{% endblock %}
+{% block topbar_title %}Backup Management{% endblock %}
+
+{% block head %}
+<style>
+  .backup-grid {
+    display: grid;
+    grid-template-columns: 340px 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    .backup-grid { grid-template-columns: 1fr; }
+  }
+  .config-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+  }
+  .config-row:last-child { border-bottom: none; }
+  .config-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .config-sublabel {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .config-input {
+    width: 120px;
+    text-align: right;
+  }
+  .toggle-switch {
+    position: relative;
+    display: inline-block;
+    width: 40px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .toggle-switch input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: var(--border);
+    border-radius: 999px;
+    transition: background 0.2s;
+  }
+  .toggle-slider::before {
+    content: "";
+    position: absolute;
+    width: 16px; height: 16px;
+    left: 3px; bottom: 3px;
+    background: white;
+    border-radius: 50%;
+    transition: transform 0.2s;
+  }
+  input:checked + .toggle-slider { background: var(--accent); }
+  input:checked + .toggle-slider::before { transform: translateX(18px); }
+
+  .backup-table { font-size: 0.83rem; }
+  .backup-table th { font-size: 0.75rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+  .backup-kind-chip {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+  .kind-manual   { background: rgba(88, 166, 255, 0.12); color: #58a6ff; border: 1px solid rgba(88,166,255,0.25); }
+  .kind-scheduled { background: rgba(46, 213, 115, 0.1); color: #2ed573; border: 1px solid rgba(46,213,115,0.2); }
+
+  .backup-empty {
+    text-align: center; padding: 48px 24px;
+    color: var(--text-muted); font-size: 0.88rem;
+  }
+  .backup-empty svg { opacity: 0.25; margin-bottom: 12px; display: block; margin-left: auto; margin-right: auto; }
+
+  .restore-confirm-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 200;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .restore-confirm-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 32px;
+    max-width: 420px; width: 90%;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  }
+  .restore-confirm-title {
+    font-size: 1rem; font-weight: 700; color: var(--fail); margin-bottom: 10px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .restore-confirm-body { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px; line-height: 1.6; }
+  .restore-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+  .next-backup-info {
+    font-size: 0.78rem; color: var(--text-muted);
+    padding: 10px 14px;
+    background: var(--bg-hover);
+    border-radius: var(--radius);
+    margin-top: 12px;
+    display: flex; align-items: center; gap: 6px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="backupPanel()" x-init="load()">
+
+  <!-- Restore Confirmation Modal -->
+  <div class="restore-confirm-overlay" x-show="confirm.open" style="display:none;" @click.self="confirm.open = false">
+    <div class="restore-confirm-box">
+      <div class="restore-confirm-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        Restore Database
+      </div>
+      <div class="restore-confirm-body">
+        This will overwrite the <strong>entire live database</strong> with the contents of backup
+        <code x-text="confirm.backupId" style="color:var(--text); background:var(--bg-hover); padding:1px 5px; border-radius:4px;"></code>.
+        <br><br>
+        All data created since this backup will be <strong>permanently lost</strong>.
+        The server does not need to be restarted.
+      </div>
+      <div class="restore-confirm-actions">
+        <button class="btn btn-sm" @click="confirm.open = false" :disabled="confirm.loading">Cancel</button>
+        <button class="btn btn-sm btn-danger" @click="doRestore()" :disabled="confirm.loading">
+          <span x-show="!confirm.loading">Restore Now</span>
+          <span x-show="confirm.loading">Restoring…</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="backup-grid">
+
+    <!-- Left column: Schedule Config -->
+    <div>
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-header" style="justify-content: space-between;">
+          Schedule
+          <button class="btn btn-sm" @click="saveConfig()" :disabled="cfg.saving">
+            <span x-show="!cfg.saving">Save</span>
+            <span x-show="cfg.saving">Saving…</span>
+          </button>
+        </div>
+        <div class="card-body">
+          <div class="config-row">
+            <div>
+              <div class="config-label">Enable auto-backup</div>
+              <div class="config-sublabel">Run backups on a schedule</div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" x-model="cfg.enabled">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="config-row">
+            <div>
+              <div class="config-label">Interval (hours)</div>
+              <div class="config-sublabel">How often to back up</div>
+            </div>
+            <input
+              class="form-input config-input"
+              type="number" min="1" max="8760"
+              x-model.number="cfg.interval_hours"
+              :disabled="!cfg.enabled"
+            >
+          </div>
+          <div class="config-row">
+            <div>
+              <div class="config-label">Retention (days)</div>
+              <div class="config-sublabel">Keep backups for this many days — the 3 newest are always kept, even once expired</div>
+            </div>
+            <input
+              class="form-input config-input"
+              type="number" min="1" max="365"
+              x-model.number="cfg.retention_days"
+              :disabled="!cfg.enabled"
+            >
+          </div>
+        </div>
+      </div>
+
+      <!-- Next backup info -->
+      <div class="next-backup-info" x-show="cfg.enabled && cfg.next_backup_at">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;flex-shrink:0;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>Next backup: <strong x-text="fmtDate(cfg.next_backup_at)"></strong></span>
+      </div>
+      <div class="next-backup-info" x-show="cfg.enabled && !cfg.next_backup_at" style="color: var(--warn);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span>No scheduled backup yet — will be scheduled after first save.</span>
+      </div>
+
+      <!-- Manual trigger -->
+      <div class="card" style="margin-top: 16px;">
+        <div class="card-header">Manual Backup</div>
+        <div class="card-body">
+          <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:14px;">
+            Create an immediate backup of the current database state.
+          </p>
+          <input
+            class="form-input"
+            type="text"
+            placeholder="Optional notes…"
+            x-model="manualNotes"
+            style="margin-bottom:10px;"
+          >
+          <button class="btn" style="width:100%;" @click="triggerBackup()" :disabled="triggering">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;display:inline;margin-right:4px;"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span x-show="!triggering">Create Backup</span>
+            <span x-show="triggering">Creating…</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right column: Backup list -->
+    <div class="card">
+      <div class="card-header" style="justify-content:space-between;">
+        <span>
+          Backups
+          <span class="badge badge-neutral" x-text="backups.length + ' total'"></span>
+        </span>
+        <button class="btn btn-sm" @click="load()" title="Refresh">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+          Refresh
+        </button>
+      </div>
+
+      <div x-show="loading" class="backup-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:40px;height:40px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Loading…
+      </div>
+
+      <div x-show="!loading && backups.length === 0" class="backup-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:40px;height:40px;"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
+        No backups yet.<br>Create one manually or enable the schedule.
+      </div>
+
+      <div x-show="!loading && backups.length > 0" style="padding:0;">
+        <table class="data-table backup-table">
+          <thead>
+            <tr>
+              <th>Backup ID</th>
+              <th>Created</th>
+              <th>Size</th>
+              <th>Type</th>
+              <th>Notes</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="b in backups" :key="b.backup_id">
+              <tr :style="b.exists_on_disk ? '' : 'opacity:0.5;'">
+                <td style="font-family:'JetBrains Mono',monospace; font-size:0.78rem;" x-text="b.backup_id"></td>
+                <td x-text="fmtDate(b.created_at)"></td>
+                <td x-text="b.file_size_display || fmtBytes(b.file_size)"></td>
+                <td>
+                  <span class="backup-kind-chip" :class="'kind-' + b.kind" x-text="b.kind"></span>
+                </td>
+                <td style="color:var(--text-muted); font-size:0.78rem;" x-text="b.notes || '—'"></td>
+                <td>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <button
+                      class="btn btn-sm"
+                      title="Restore this backup"
+                      @click="askRestore(b.backup_id)"
+                      :disabled="!b.exists_on_disk"
+                    >Restore</button>
+                    <button
+                      class="btn btn-sm btn-danger"
+                      title="Delete this backup"
+                      @click="deleteBackup(b.backup_id)"
+                    >Delete</button>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div><!-- /backup-grid -->
+</div>
+
+<script>
+function backupPanel() {
+  return {
+    loading: true,
+    triggering: false,
+    backups: [],
+    manualNotes: '',
+    cfg: {
+      enabled: true,
+      interval_hours: 24,
+      retention_days: 7,
+      next_backup_at: null,
+      saving: false,
+    },
+    confirm: {
+      open: false,
+      backupId: '',
+      loading: false,
+    },
+
+    async load() {
+      if (!await Portal.requireModule("backup")) return;
+      this.loading = true;
+      const [cfgResp, listResp] = await Promise.all([
+        Portal.apiFetch('/api/backup/config'),
+        Portal.apiFetch('/api/backup'),
+      ]);
+      if (cfgResp && cfgResp.ok) {
+        const data = await cfgResp.json();
+        this.cfg = { ...this.cfg, ...data };
+      }
+      if (listResp && listResp.ok) {
+        this.backups = await listResp.json();
+      }
+      this.loading = false;
+    },
+
+    async saveConfig() {
+      this.cfg.saving = true;
+      const resp = await Portal.apiFetch('/api/backup/config', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          enabled: this.cfg.enabled,
+          interval_hours: this.cfg.interval_hours,
+          retention_days: this.cfg.retention_days,
+        }),
+      });
+      this.cfg.saving = false;
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.cfg = { ...this.cfg, ...data };
+        Portal.toast('Schedule saved', 'success');
+      } else {
+        Portal.toast('Failed to save schedule', 'error');
+      }
+    },
+
+    async triggerBackup() {
+      this.triggering = true;
+      const resp = await Portal.apiFetch('/api/backup', {
+        method: 'POST',
+        body: JSON.stringify({ notes: this.manualNotes }),
+      });
+      this.triggering = false;
+      if (resp && resp.ok) {
+        Portal.toast('Backup created successfully', 'success');
+        this.manualNotes = '';
+        await this.load();
+      } else {
+        const err = resp ? await resp.json().catch(() => ({})) : {};
+        Portal.toast('Backup failed: ' + (err.detail || 'unknown error'), 'error');
+      }
+    },
+
+    askRestore(backupId) {
+      this.confirm.backupId = backupId;
+      this.confirm.open = true;
+      this.confirm.loading = false;
+    },
+
+    async doRestore() {
+      this.confirm.loading = true;
+      const resp = await Portal.apiFetch('/api/backup/' + this.confirm.backupId + '/restore', {
+        method: 'POST',
+      });
+      this.confirm.loading = false;
+      this.confirm.open = false;
+      if (resp && resp.ok) {
+        Portal.toast('Database restored successfully', 'success');
+        await this.load();
+      } else {
+        const err = resp ? await resp.json().catch(() => ({})) : {};
+        Portal.toast('Restore failed: ' + (err.detail || 'unknown error'), 'error');
+      }
+    },
+
+    async deleteBackup(backupId) {
+      if (!confirm('Delete backup ' + backupId + '? This cannot be undone.')) return;
+      const resp = await Portal.apiFetch('/api/backup/' + backupId, { method: 'DELETE' });
+      if (resp && resp.ok) {
+        Portal.toast('Backup deleted', 'success');
+        this.backups = this.backups.filter(b => b.backup_id !== backupId);
+      } else {
+        Portal.toast('Delete failed', 'error');
+      }
+    },
+
+    fmtDate(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString(undefined, {
+          year: 'numeric', month: 'short', day: 'numeric',
+          hour: '2-digit', minute: '2-digit',
+        });
+      } catch { return iso; }
+    },
+
+    fmtBytes(bytes) {
+      if (bytes == null) return '—';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let v = bytes;
+      for (const u of units) {
+        if (v < 1024) return v.toFixed(1) + ' ' + u;
+        v /= 1024;
+      }
+      return v.toFixed(1) + ' TB';
+    },
+  };
+}
+</script>
+{% endblock %}

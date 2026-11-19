@@ -1,0 +1,72 @@
+# Version control
+.git
+.github
+.gitignore
+
+# Python artifacts
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+*.egg
+dist/
+build/
+sdist/
+wheels/
+
+# Virtual environments
+.venv
+venv/
+env/
+ENV/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+.tox/
+.nox/
+
+# Credentials — MUST NOT be baked into the image.
+# The Dockerfile does `COPY config/ config/`, which would otherwise pull the
+# AES master key and probe/Infoblox password files into a registry-pushed
+# layer.  Mount these at runtime instead:
+#   -v /path/to/ssh_profiles.yaml:/app/config/ssh_profiles.yaml:ro
+#   -v /path/to/.secret:/app/config/.secret:ro
+config/.secret/
+config/ssh_profiles.yaml
+
+# Local databases (created at runtime).
+# Docker ignore patterns do not cross '/', so a bare `*.db` leaves
+# backups/*.db in the build context — gigabytes of needless upload.
+*.db
+**/*.db
+*.db-journal
+**/*.db-wal
+**/*.db-shm
+**/*.db.bak
+backups/
+data/
+dc-source/
+.local-archive/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Generated reports (not needed in image)
+docs/
+reports/
+
+# Docker itself
+Dockerfile
+docker-compose*.yml
+.dockerignore

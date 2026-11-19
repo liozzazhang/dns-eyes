@@ -1,0 +1,17 @@
+---
+dns_eyes_image: "registry.example.com/dns-eyes:latest"
+dns_eyes_install_dir: "/opt/dns-eyes"
+dns_eyes_data_dir: "{{ dns_eyes_install_dir }}/data"
+dns_eyes_backup_dir: "{{ dns_eyes_install_dir }}/backups"
+dns_eyes_reports_dir: "{{ dns_eyes_install_dir }}/reports"
+dns_eyes_port: 8080
+dns_eyes_compose_project: "dns-eyes"
+# Peers whose X-Forwarded-For/-Proto uvicorn trusts.  Required when an HTTPS
+# reverse proxy (nginx) fronts the container: without it the app still thinks
+# the scheme is http and emits http:// redirects, which browsers block as mixed
+# content on an HTTPS page.  Set to the proxy address, or "" to disable.
+dns_eyes_forwarded_allow_ips: "*"
+# fapolicyd blocks the runc init binary and breaks every container start.
+dns_eyes_disable_fapolicyd: true
+# Absolute path to deploy/secrets on the control node (set by Makefile).
+deploy_secrets_dir: "{{ playbook_dir }}/../secrets"

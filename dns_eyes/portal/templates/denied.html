@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Access denied{% endblock %}
+{% block body %}
+<div class="login-page">
+  <div class="login-card">
+    <div class="login-brand">
+      <h1>Access denied</h1>
+      <p>You do not have permission to open this page.</p>
+    </div>
+    {% if denied_module %}
+    <p style="color:var(--text-muted);font-size:13px;line-height:1.6;margin:0 0 16px;">
+      This page requires <strong>{{ denied_level or 'readonly' }}</strong> access on
+      <strong>{{ denied_module }}</strong>. Ask an administrator to grant it via a role
+      bound to one of your SSO groups.
+    </p>
+    {% endif %}
+    <div style="display:flex;gap:8px;">
+      <a class="btn btn-primary" id="denied-home" href="/portal/" style="flex:1;justify-content:center;">Go to my home page</a>
+      <a class="btn" href="/portal/login" style="flex:1;justify-content:center;">Sign in as someone else</a>
+    </div>
+  </div>
+</div>
+<script>
+  /* Point "home" at the first module this user can actually open, so a user
+     with, say, only `clouds` isn't bounced straight back here. */
+  (async () => {
+    const landing = await Portal.landingPath();
+    if (landing) document.getElementById("denied-home").href = landing;
+  })();
+</script>
+{% endblock %}

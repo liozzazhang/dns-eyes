@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Health Checks{% endblock %}
+{% block topbar_title %}Health Checks{% endblock %}
+{% block topbar_actions %}
+  <button class="btn btn-sm" @click="$dispatch('cr-refresh')">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Refresh
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .cr-dc-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; }
+  .cr-dc-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .cr-dc-header:hover { background: var(--bg-hover); }
+  .cr-dc-name { font-weight: 700; font-size: 0.95rem; letter-spacing: 0.5px; }
+  .cr-dc-meta { display: flex; gap: 16px; align-items: center; font-size: 0.82rem; color: var(--text-muted); }
+  .cr-body { padding: 0; }
+  .cr-check-row { display: flex; align-items: center; padding: 6px 16px; gap: 12px; border-bottom: 1px solid var(--border); font-size: 0.82rem; }
+  .cr-check-row:last-child { border-bottom: none; }
+  .cr-check-row.fail { background: rgba(248, 81, 73, 0.06); }
+  .cr-check-name { flex: 1; font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; word-break: break-all; }
+  .cr-check-status { width: 80px; text-align: right; font-weight: 600; font-size: 0.78rem; }
+  .cr-check-status.ok { color: var(--ok); }
+  .cr-check-status.fail { color: var(--fail); }
+  .cr-summary { display: flex; gap: 12px; padding: 8px 16px; background: var(--bg-surface); font-size: 0.78rem; font-weight: 600; border-bottom: 1px solid var(--border); }
+  .cr-filter-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+  .cr-filter-btn { padding: 4px 12px; border-radius: 14px; font-size: 0.78rem; border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-muted); cursor: pointer; }
+  .cr-filter-btn:hover { background: var(--bg-hover); }
+  .cr-filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .cr-region-header { display: flex; align-items: center; gap: 10px; margin: 20px 0 12px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .cr-region-name { font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); }
+  .cr-empty { text-align: center; padding: 40px; color: var(--text-dim); }
+  .cr-last-check { font-size: 0.72rem; color: var(--text-dim); }
+  a.cr-run-link { color: var(--accent); text-decoration: none; font-size: 0.72rem; cursor: pointer; transition: color 0.15s; }
+  a.cr-run-link:hover { color: var(--text); text-decoration: underline; }
+  .cr-chevron { display: inline-block; transition: transform 0.15s; font-size: 0.7rem; margin-right: 6px; }
+  .cr-chevron.open { transform: rotate(90deg); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="checkResultsPage()" x-init="load()" @cr-refresh.window="load()">
+
+  <div class="cr-filter-bar">
+    <button class="cr-filter-btn" :class="filter === 'all' && 'active'" @click="filter='all'">All</button>
+    <button class="cr-filter-btn" :class="filter === 'fail' && 'active'" @click="filter='fail'">Failed only</button>
+    <button class="cr-filter-btn" :class="filter === 'healthy' && 'active'" @click="filter='healthy'">Healthy</button>
+    <button class="cr-filter-btn" :class="filter === 'degraded' && 'active'" @click="filter='degraded'">Degraded</button>
+    <button class="cr-filter-btn" :class="filter === 'critical' && 'active'" @click="filter='critical'">Critical</button>
+  </div>
+
+  <template x-if="!loading && filteredDcs.length === 0">
+    <div class="cr-empty">
+      <h3>No check results available</h3>
+      <p>Run <code>dns-eyes verify --dc &lt;dc&gt;</code> to generate results</p>
+    </div>
+  </template>
+
+  <template x-for="group in regionGroups" :key="group.region">
+    <div>
+      <div class="cr-region-header">
+        <span class="cr-region-name" x-text="group.region || 'No Region'"></span>
+      </div>
+      <template x-for="dc in group.dcs" :key="dc.dc_name">
+        <div class="cr-dc-card">
+          <div class="cr-dc-header" @click="dc._open = !dc._open">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="cr-chevron" :class="dc._open && 'open'">&#9654;</span>
+              <span class="cr-dc-name" x-text="dc.dc_name.toUpperCase()"></span>
+              <span class="badge"
+                :class="{'badge-ok': dc.health==='healthy', 'badge-warn': dc.health==='degraded', 'badge-fail': dc.health==='critical', 'badge-neutral': dc.health==='unknown'||dc.health==='disabled'}"
+                x-text="dc.health"></span>
+            </div>
+            <div class="cr-dc-meta">
+              <span x-text="dc.checks_passed + '/' + dc.checks_total + ' passed'"></span>
+              <template x-if="dc.checks_failed > 0">
+                <span style="color:var(--fail);font-weight:600;" x-text="dc.checks_failed + ' failed'"></span>
+              </template>
+              <template x-if="dc._run_id">
+                <a class="cr-run-link" :href="'/portal/run/' + dc._run_id" x-text="'verified ' + Portal.formatRelative(dc._run_at) + ' →'" @click.stop></a>
+              </template>
+              <template x-if="!dc._run_id">
+                <span class="cr-last-check" x-text="'verified ' + Portal.formatRelative(dc._run_at)"></span>
+              </template>
+            </div>
+          </div>
+          <template x-if="dc._open">
+            <div class="cr-body">
+              <div class="cr-summary">
+                <span class="ht-ok" x-text="dc.checks_passed + ' passed'"></span>
+                <template x-if="dc.checks_failed > 0">
+                  <span class="ht-fail" x-text="dc.checks_failed + ' failed'"></span>
+                </template>
+              </div>
+              <template x-for="chk in dc._entries" :key="chk.name">
+                <div class="cr-check-row" :class="chk.status !== 'success' && 'fail'">
+                  <span class="cr-check-name" x-text="chk.name"></span>
+                  <span class="cr-check-status" :class="chk.status === 'success' ? 'ok' : 'fail'" x-text="chk.status === 'success' ? 'PASS' : chk.status.toUpperCase()"></span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+
+<script>
+function checkResultsPage() {
+  const skip = new Set(["run_id", "run_status", "run_at", "source", "error"]);
+  return {
+    loading: true, allDcs: [], dcMap: {}, filter: "all",
+    get filteredDcs() {
+      return this.allDcs.filter(dc => {
+        if (dc.health === "disabled") return false;
+        if (this.filter === "all") return true;
+        if (this.filter === "fail") return dc.checks_failed > 0;
+        return dc.health === this.filter;
+      });
+    },
+    get regionGroups() {
+      const map = {};
+      for (const dc of this.filteredDcs) {
+        const r = dc._region || "Other";
+        if (!map[r]) map[r] = [];
+        map[r].push(dc);
+      }
+      return Object.keys(map).sort().map(r => ({ region: r, dcs: map[r] }));
+    },
+    async load() {
+      this.loading = true;
+      const [statusResp, dcResp] = await Promise.all([
+        Portal.apiFetch("/api/status"),
+        Portal.apiFetch("/api/dcs?all_dcs=true"),
+      ]);
+      const regionMap = {};
+      if (dcResp && dcResp.ok) {
+        const dcs = await dcResp.json();
+        for (const d of dcs) regionMap[d.dc_name] = d.region || "Other";
+      }
+      if (statusResp && statusResp.ok) {
+        const sd = await statusResp.json();
+        this.allDcs = (sd.statuses || []).map(s => {
+          const details = s.details || {};
+          const entries = Object.entries(details).filter(([k]) => !skip.has(k));
+          const failEntries = entries.filter(([, v]) => v !== "success").map(([k, v]) => ({ name: k, status: String(v) }));
+          const passEntries = entries.filter(([, v]) => v === "success").map(([k, v]) => ({ name: k, status: "success" }));
+          return {
+            ...s,
+            _open: false,
+            _region: regionMap[s.dc_name] || "Other",
+            _entries: [...failEntries, ...passEntries],
+            _run_at: details.run_at || null,
+            _run_id: details.run_id || null,
+          };
+        });
+      }
+      this.loading = false;
+    },
+  };
+}
+</script>
+{% endblock %}

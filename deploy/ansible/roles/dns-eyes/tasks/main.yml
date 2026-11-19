@@ -1,0 +1,406 @@
+---
+- name: Validate deploy secrets directory
+  ansible.builtin.stat:
+    path: "{{ deploy_secrets_dir }}"
+  register: secrets_dir_stat
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Require deploy secrets directory
+  ansible.builtin.fail:
+    msg: >-
+      Missing {{ deploy_secrets_dir }}. Run `make deploy-secrets` on your
+      workstation first.
+  when: not secrets_dir_stat.stat.exists
+  run_once: true
+
+- name: Validate .env file
+  ansible.builtin.stat:
+    path: "{{ deploy_secrets_dir }}/.env"
+  register: env_file_stat
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Require .env
+  ansible.builtin.fail:
+    msg: "Missing {{ deploy_secrets_dir }}/.env — run `make deploy-secrets` on your workstation."
+  when: not env_file_stat.stat.exists
+  run_once: true
+
+- name: Validate docker registry credentials
+  ansible.builtin.stat:
+    path: "{{ deploy_secrets_dir }}/docker-config.json"
+  register: docker_cfg_stat
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Require docker-config.json
+  ansible.builtin.fail:
+    msg: >-
+      Missing {{ deploy_secrets_dir }}/docker-config.json — run
+      `make deploy-secrets` (copies from ~/.docker/config.json).
+  when: not docker_cfg_stat.stat.exists
+  run_once: true
+
+# fapolicyd blocks execution of the runc init binary, which surfaces as
+# "runc create failed: ... can't copy bootstrap data to pipe: write init-p:
+# broken pipe" for every container, with no SELinux AVC to point at it.
+- name: Check for fapolicyd
+  ansible.builtin.command:
+    cmd: systemctl cat fapolicyd.service
+  register: fapolicyd_unit
+  changed_when: false
+  failed_when: false
+  when: dns_eyes_disable_fapolicyd | bool
+
+- name: Disable fapolicyd
+  ansible.builtin.systemd:
+    name: fapolicyd
+    state: stopped
+    enabled: false
+  when:
+    - dns_eyes_disable_fapolicyd | bool
+    - fapolicyd_unit.rc | default(1) == 0
+
+- name: Check podman availability
+  ansible.builtin.command:
+    cmd: podman info
+  register: podman_info
+  failed_when: false
+  changed_when: false
+
+- name: Check docker availability
+  ansible.builtin.command:
+    cmd: docker info
+  register: docker_info
+  failed_when: false
+  changed_when: false
+  when: podman_info.rc != 0
+
+- name: Install Podman packages (RedHat)
+  ansible.builtin.package:
+    name:
+      - podman
+    state: present
+  when:
+    - podman_info.rc != 0
+    - ansible_os_family == "RedHat"
+
+- name: Install Docker packages (Debian/Ubuntu)
+  ansible.builtin.package:
+    name:
+      - docker.io
+      - docker-compose-plugin
+    state: present
+  when:
+    - podman_info.rc != 0
+    - docker_info is not skipped
+    - docker_info.rc != 0
+    - ansible_os_family == "Debian"
+
+- name: Re-check podman after install
+  ansible.builtin.command:
+    cmd: podman info
+  register: podman_info_final
+  failed_when: false
+  changed_when: false
+
+- name: Re-check docker after install
+  ansible.builtin.command:
+    cmd: docker info
+  register: docker_info_final
+  failed_when: false
+  changed_when: false
+  when: podman_info_final.rc != 0
+
+- name: Require a container runtime
+  ansible.builtin.fail:
+    msg: "Neither podman nor docker is available on the target host."
+  when:
+    - podman_info_final.rc != 0
+    - docker_info_final is skipped or docker_info_final.rc != 0
+
+# Asked directly instead of read from ansible_selinux: with `gathering = explicit`
+# plus a jsonfile fact cache — a common operator setting — the play can be handed
+# a cached fact set with no selinux key at all.  A missing fact is falsy rather
+# than fatal in Jinja, so the volume flag below would silently render empty and
+# the container would fail to reach its data with no hint as to why.
+- name: Check whether SELinux is enforcing
+  ansible.builtin.command:
+    cmd: selinuxenabled
+  register: selinux_enabled
+  changed_when: false
+  failed_when: false
+
+# Lowercase 'z' (shared label), never uppercase 'Z'.  'Z' relabels the volume
+# with an MCS category pair private to one container, so the next container
+# instance — every redeploy is a new one — cannot read the data it left behind.
+# That surfaces as "sqlite3.OperationalError: unable to open database file" with
+# no AVC logged, because the DB and backup dirs outlive any single container.
+- name: Select container runtime
+  ansible.builtin.set_fact:
+    dns_eyes_container_runtime: "{{ 'podman' if podman_info_final.rc == 0 else 'docker' }}"
+    selinux_relabel_flag: "{{ 'z' if selinux_enabled.rc == 0 else '' }}"
+
+- name: Enable podman.socket
+  ansible.builtin.service:
+    name: podman.socket
+    state: started
+    enabled: true
+  when: dns_eyes_container_runtime == "podman"
+
+- name: Detect docker systemd unit
+  ansible.builtin.command:
+    cmd: systemctl cat docker.service
+  register: docker_unit_check
+  changed_when: false
+  failed_when: false
+  when: dns_eyes_container_runtime == "docker"
+
+- name: Ensure Docker service is running
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  when:
+    - dns_eyes_container_runtime == "docker"
+    - docker_unit_check.rc == 0
+
+- name: Create install directory
+  ansible.builtin.file:
+    path: "{{ dns_eyes_install_dir }}"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0755"
+
+- name: Create config directory
+  ansible.builtin.file:
+    path: "{{ dns_eyes_install_dir }}/config"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0750"
+
+- name: Create persistent data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - "{{ dns_eyes_data_dir }}"
+    - "{{ dns_eyes_backup_dir }}"
+    - "{{ dns_eyes_reports_dir }}"
+
+- name: Ensure root docker config directory exists
+  ansible.builtin.file:
+    path: /root/.docker
+    state: directory
+    mode: "0700"
+
+- name: Install Docker registry credentials (root)
+  ansible.builtin.copy:
+    src: "{{ deploy_secrets_dir }}/docker-config.json"
+    dest: /root/.docker/config.json
+    mode: "0600"
+
+- name: Deploy runtime .env
+  ansible.builtin.copy:
+    src: "{{ deploy_secrets_dir }}/.env"
+    dest: "{{ dns_eyes_install_dir }}/.env"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+
+- name: Check for ssh_profiles in deploy secrets
+  ansible.builtin.stat:
+    path: "{{ deploy_secrets_dir }}/config/ssh_profiles.yaml"
+  register: secret_ssh_profiles
+  delegate_to: localhost
+  become: false
+
+- name: Deploy ssh_profiles.yaml from secrets
+  ansible.builtin.copy:
+    src: "{{ deploy_secrets_dir }}/config/ssh_profiles.yaml"
+    dest: "{{ dns_eyes_install_dir }}/config/ssh_profiles.yaml"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+  when: secret_ssh_profiles.stat.exists
+
+- name: Deploy ssh_profiles.yaml example fallback
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../config/ssh_profiles.example.yaml"
+    dest: "{{ dns_eyes_install_dir }}/config/ssh_profiles.yaml"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+  when: not secret_ssh_profiles.stat.exists
+
+- name: Check for .secret directory in deploy secrets
+  ansible.builtin.stat:
+    path: "{{ deploy_secrets_dir }}/config/.secret"
+  register: secret_dot_secret
+  delegate_to: localhost
+  become: false
+
+- name: Deploy .secret directory
+  ansible.builtin.copy:
+    src: "{{ deploy_secrets_dir }}/config/.secret/"
+    dest: "{{ dns_eyes_install_dir }}/config/.secret/"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0700"
+    directory_mode: "0700"
+  when: secret_dot_secret.stat.exists
+
+- name: Ensure empty .secret directory when not provided
+  ansible.builtin.file:
+    path: "{{ dns_eyes_install_dir }}/config/.secret"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0700"
+  when: not secret_dot_secret.stat.exists
+
+- name: Pull container image (podman)
+  ansible.builtin.command:
+    argv:
+      - podman
+      - pull
+      - "{{ dns_eyes_image }}"
+  register: podman_pull
+  changed_when: podman_pull.rc == 0
+  when: dns_eyes_container_runtime == "podman"
+
+# `podman compose` is only a shim around an external provider (docker-compose or
+# podman-compose).  Neither binary exists on a minimal RHEL-family host and
+# neither is in the configured repos, so the podman path uses Quadlet — podman's
+# own systemd integration, which needs nothing installed.
+- name: Ensure Quadlet unit directory exists (podman)
+  ansible.builtin.file:
+    path: /etc/containers/systemd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: dns_eyes_container_runtime == "podman"
+
+- name: Install Quadlet unit (podman)
+  ansible.builtin.template:
+    src: dns-eyes.container.j2
+    dest: /etc/containers/systemd/dns-eyes.container
+    owner: root
+    group: root
+    mode: "0644"
+  register: quadlet_unit
+  when: dns_eyes_container_runtime == "podman"
+
+- name: Reload systemd so Quadlet regenerates dns-eyes.service
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - dns_eyes_container_runtime == "podman"
+    - quadlet_unit is changed
+
+# Left behind by earlier compose-based deploys; it no longer describes what runs
+# on the host, so it would only mislead whoever looks next.
+- name: Remove obsolete compose file (podman)
+  ansible.builtin.file:
+    path: "{{ dns_eyes_install_dir }}/docker-compose.yml"
+    state: absent
+  when: dns_eyes_container_runtime == "podman"
+
+- name: Render docker compose file (docker)
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ dns_eyes_install_dir }}/docker-compose.yml"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0644"
+  when: dns_eyes_container_runtime == "docker"
+
+- name: Pull container image (docker)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - docker-compose.yml
+      - -p
+      - "{{ dns_eyes_compose_project }}"
+      - pull
+    chdir: "{{ dns_eyes_install_dir }}"
+  register: compose_pull_docker
+  changed_when: compose_pull_docker.rc == 0
+  when: dns_eyes_container_runtime == "docker"
+
+# Catch a broken OCI runtime here rather than at service start, where the error
+# is only visible via journalctl.  This runs *after* the pull and with
+# --pull=never on purpose: the image is already local, so a failure here can
+# only mean the runtime cannot start a container, never a registry problem.
+- name: Smoke-test the container runtime
+  ansible.builtin.command:
+    argv:
+      - "{{ dns_eyes_container_runtime }}"
+      - run
+      - --rm
+      - --pull=never
+      - --entrypoint
+      - /bin/true
+      - "{{ dns_eyes_image }}"
+  register: runtime_smoke
+  changed_when: false
+  failed_when: false
+
+- name: Report a broken container runtime
+  ansible.builtin.fail:
+    msg: >-
+      {{ dns_eyes_container_runtime }} cannot start a container from
+      {{ dns_eyes_image }}. If the output mentions "write init-p: broken pipe",
+      an exec-control layer (fapolicyd) is blocking the runc init binary —
+      check `systemctl status fapolicyd`. Output:
+      {{ runtime_smoke.stderr | default('') }} {{ runtime_smoke.stdout | default('') }}
+  when: runtime_smoke.rc != 0
+
+# Restarted unconditionally: a redeploy of the same tag still carries new image
+# content, and the running container would otherwise keep the old layers.
+# Note `systemctl enable` is not used — Quadlet-generated units are transient,
+# and boot persistence comes from WantedBy= in the unit's [Install] section.
+- name: Start dns-eyes service (podman)
+  ansible.builtin.systemd:
+    name: dns-eyes.service
+    state: restarted
+  when: dns_eyes_container_runtime == "podman"
+
+- name: Start dns-eyes stack (docker)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - docker-compose.yml
+      - -p
+      - "{{ dns_eyes_compose_project }}"
+      - up
+      - -d
+      - --remove-orphans
+    chdir: "{{ dns_eyes_install_dir }}"
+  register: compose_up_docker
+  changed_when: compose_up_docker.rc == 0
+  when: dns_eyes_container_runtime == "docker"
+
+- name: Wait for health endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ dns_eyes_port }}/health"
+    status_code: 200
+    timeout: 5
+  register: health_check
+  retries: 12
+  delay: 5
+  until: health_check.status == 200

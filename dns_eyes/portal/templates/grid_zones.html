@@ -1,0 +1,484 @@
+{% extends "base.html" %}
+{% block title %}Grid Zones{% endblock %}
+{% block topbar_title %}Grid Zones{% endblock %}
+{% block topbar_actions %}
+  <a href="/portal/grid" class="btn btn-sm">&larr; Grid Overview</a>
+  <button class="btn btn-sm" x-data @click="$dispatch('grid-page-sync', {scope: 'zones'})">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+    Sync
+  </button>
+{% endblock %}
+
+{% block head %}
+<style>
+  .zone-kind-badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: .75rem;
+    font-weight: 500;
+  }
+  .badge-authoritative { background: rgba(88,166,255,.12);  color: #58a6ff; }
+  .badge-delegation    { background: rgba(163,113,247,.12); color: #a371f7; }
+  .badge-auto-created  { background: rgba(139,148,158,.12); color: #8b949e; }
+  .badge-forward       { background: rgba(210,153,34,.12);  color: #d29922; }
+  .badge-stub          { background: rgba(248,81,73,.12);   color: #f85149; }
+
+  .badge-ns-none   { background: rgba(139,148,158,.10); color: #8b949e; }
+  .badge-ns-group  { background: rgba(88,166,255,.10);  color: #58a6ff; }
+  .badge-ns-custom { background: rgba(63,185,80,.10);   color: #3fb950; }
+
+  /* ── stat cards ─────────────────────────────────────────── */
+  .zone-stat-grid {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .zone-stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    min-width: 110px;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, background .12s;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .zone-stat-card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(88,166,255,.12);
+  }
+  .zone-stat-card.card-active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(88,166,255,.18);
+    background: rgba(88,166,255,.04);
+  }
+  .zone-stat-label {
+    font-size: .72rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .zone-stat-value {
+    font-size: 1.55rem;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+    line-height: 1.1;
+  }
+  .zone-stat-sub {
+    font-size: .7rem;
+    color: var(--text-dim, var(--text-muted));
+  }
+  .zone-stat-card.card-active .zone-stat-label::after {
+    content: ' ●';
+    color: var(--accent);
+  }
+
+  /* ── filter bar ─────────────────────────────────────────── */
+  .zone-filter-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="gridZones()" @grid-page-sync.window="syncSection($event.detail.scope)">
+
+  <div class="snapshot-bar" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted);">
+      <span>Viewing snapshot</span>
+      <span class="snap-id" x-text="selectedSnapshotId || 'latest'"></span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="color:var(--text-muted); font-size:.82rem;">Snapshot</span>
+      <select class="input" x-model="selectedSnapshotId" @change="changeSnapshot()" style="min-width:280px; max-width:380px;">
+        <template x-for="s in snapshots" :key="s.snapshot_id">
+          <option :value="s.snapshot_id" x-text="snapshotLabel(s)"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  {# ── stat cards ─────────────────────────────────────────── #}
+  <div class="zone-stat-grid">
+    <div class="zone-stat-card" :class="kind === '' ? 'card-active' : ''" @click="setKindFilter('')" title="Show all zone types">
+      <div class="zone-stat-label">Total Zones</div>
+      <div class="zone-stat-value" x-text="allTotal || '—'"></div>
+      <div class="zone-stat-sub">All types in snapshot</div>
+    </div>
+    <div class="zone-stat-card" :class="kind === 'Authoritative' ? 'card-active' : ''" @click="setKindFilter('Authoritative')" title="Filter: Authoritative zones">
+      <div class="zone-stat-label">Authoritative</div>
+      <div class="zone-stat-value" style="color:#58a6ff;" x-text="kindCounts['Authoritative'] ?? '—'"></div>
+      <div class="zone-stat-sub">Primary DNS zones</div>
+    </div>
+    <div class="zone-stat-card" :class="kind === 'Forward' ? 'card-active' : ''" @click="setKindFilter('Forward')" title="Filter: Forward zones">
+      <div class="zone-stat-label">Forward</div>
+      <div class="zone-stat-value" style="color:#d29922;" x-text="kindCounts['Forward'] ?? '—'"></div>
+      <div class="zone-stat-sub">Forwarding zones</div>
+    </div>
+    <div class="zone-stat-card" :class="kind === 'Delegation' ? 'card-active' : ''" @click="setKindFilter('Delegation')" title="Filter: Delegation zones">
+      <div class="zone-stat-label">Delegation</div>
+      <div class="zone-stat-value" style="color:#a371f7;" x-text="kindCounts['Delegation'] ?? '—'"></div>
+      <div class="zone-stat-sub">Delegated zones</div>
+    </div>
+    <div class="zone-stat-card" :class="kind === 'Stub' ? 'card-active' : ''" @click="setKindFilter('Stub')" title="Filter: Stub zones">
+      <div class="zone-stat-label">Stub</div>
+      <div class="zone-stat-value" style="color:#f85149;" x-text="kindCounts['Stub'] ?? '—'"></div>
+      <div class="zone-stat-sub">Stub zones</div>
+    </div>
+    <div class="zone-stat-card" :class="kind === 'Auto-created' ? 'card-active' : ''" @click="setKindFilter('Auto-created')" title="Filter: Auto-created zones">
+      <div class="zone-stat-label">Auto-created</div>
+      <div class="zone-stat-value" style="color:#8b949e;" x-text="kindCounts['Auto-created'] ?? '—'"></div>
+      <div class="zone-stat-sub">System-generated</div>
+    </div>
+    <div class="zone-stat-card" style="background:transparent; border-color:transparent; cursor:default; pointer-events:none;" x-show="viewOptions.length > 0">
+      <div class="zone-stat-label">DNS Views</div>
+      <div class="zone-stat-value" x-text="viewOptions.length"></div>
+      <div class="zone-stat-sub">Distinct views</div>
+    </div>
+  </div>
+
+  {# ── filter bar ──────────────────────────────────────────── #}
+  <div class="zone-filter-bar">
+    <select class="input" x-model="viewName" @change="reset()" style="max-width:220px;">
+      <option value="">All DNS Views</option>
+      <template x-for="v in viewOptions" :key="v.view_name">
+        <option :value="v.view_name" x-text="v.view_name + ' (' + v.zone_count + ')'"></option>
+      </template>
+    </select>
+
+    <select class="input" x-model="kind" @change="reset()" style="max-width:180px;">
+      <option value="">All Types</option>
+      <option value="Authoritative">Authoritative</option>
+      <option value="Delegation">Delegation</option>
+      <option value="Auto-created">Auto-created</option>
+      <option value="Forward">Forward</option>
+      <option value="Stub">Stub</option>
+    </select>
+
+    <select class="input" x-model="nsMode" @change="reset()" style="max-width:200px;">
+      <option value="">All NS Modes</option>
+      <option value="group">NS Group</option>
+      <option value="custom">Custom NS</option>
+      <option value="none">None</option>
+    </select>
+
+    <input
+      type="text"
+      class="input"
+      placeholder="Search zone FQDN…"
+      x-model.debounce.400ms="search"
+      @input="reset()"
+      style="max-width:280px;"
+    >
+
+    <span style="color:var(--text-muted); font-size:.85rem; margin-left:4px;">
+      <span x-text="total"></span> zone<span x-show="total !== 1">s</span>
+      <template x-if="kind || viewName || search || nsMode">
+        <span style="color:var(--accent); margin-left:8px; cursor:pointer; font-size:.78rem;"
+          @click="clearFilters()">✕ clear filters</span>
+      </template>
+    </span>
+    <button class="btn btn-sm" @click="openExportZones()" style="margin-left:auto;" title="Export all matching zones to CSV">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.15em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </button>
+  </div>
+
+  {# ── Export Modal ── #}
+  <div x-show="exportOpen" class="exp-modal-backdrop" @click.self="exportOpen = false" x-cloak style="display:none;">
+    <div class="exp-modal-dialog">
+      <div class="exp-modal-header">
+        <span>Export Zones CSV</span>
+        <button class="exp-modal-close" @click="exportOpen = false">&times;</button>
+      </div>
+      <div class="exp-modal-body">
+        <div class="exp-modal-meta">
+          <span><strong x-text="_exportRows.length"></strong> rows · <span x-text="exportSelectedCount()"></span> fields selected</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" @click="exportToggleAll(true)">All</button>
+            <button class="btn btn-sm" @click="exportToggleAll(false)">None</button>
+          </div>
+        </div>
+        <div class="exp-fields-grid">
+          <template x-for="f in exportFields" :key="f.key">
+            <label class="exp-field-label">
+              <input type="checkbox" x-model="f.selected">
+              <span x-text="f.label"></span>
+            </label>
+          </template>
+        </div>
+      </div>
+      <div class="exp-modal-footer">
+        <button class="btn" @click="exportOpen = false">Cancel</button>
+        <button class="btn btn-primary" @click="doExport()" :disabled="exportNoneSelected() || _exporting">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-.1em;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span x-text="_exporting ? 'Preparing…' : 'Download CSV'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-body" style="padding:0; overflow-x:auto;">
+      <table class="data-table">
+        <thead>
+          <tr><th>Zone FQDN</th><th>Type</th><th>DNS View</th><th>Name Servers</th></tr>
+        </thead>
+        <tbody>
+          <template x-for="z in zones" :key="z.zone_fqdn + '|' + z.view_name">
+            <tr>
+              <td style="font-family:'JetBrains Mono',monospace; font-size:.82rem;" x-text="z.zone_fqdn"></td>
+              <td>
+                <span class="zone-kind-badge" :class="kindBadge(z.zone_kind)" x-text="z.zone_kind"></span>
+              </td>
+              <td>
+                <span style="color:var(--accent); cursor:pointer; font-size:.82rem;"
+                  x-text="z.view_name || 'default'"
+                  @click.stop="setViewFilter(z.view_name)"></span>
+              </td>
+              <td style="font-size:.82rem;">
+                <template x-if="z.ns_mode === 'group'">
+                  <span>
+                    <span class="zone-kind-badge badge-ns-group" style="margin-right:4px;">Group</span>
+                    <a :href="'/portal/grid/nsgroups?group=' + encodeURIComponent(z.ns_group)"
+                       style="color:var(--accent); text-decoration:none;"
+                       x-text="z.ns_group"></a>
+                  </span>
+                </template>
+                <template x-if="z.ns_mode === 'custom'">
+                  <span class="zone-kind-badge badge-ns-custom"
+                    :title="z.ns_servers.join(', ')"
+                    x-text="'Custom (' + z.ns_servers.length + ')'"></span>
+                </template>
+                <template x-if="!z.ns_mode || z.ns_mode === 'none'">
+                  <span class="zone-kind-badge badge-ns-none">—</span>
+                </template>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="zones.length === 0 && !loading">
+            <td colspan="4" style="color:var(--text-muted); text-align:center; padding:24px;">No zones found.</td>
+          </tr>
+          <tr x-show="loading">
+            <td colspan="4" style="color:var(--text-muted); text-align:center; padding:24px;">Loading…</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    {# pagination #}
+    <div style="display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-top:1px solid var(--border); font-size:.83rem;">
+      <button class="btn btn-sm" :disabled="offset === 0" @click="prevPage()">&#8592; Prev</button>
+      <span style="color:var(--text-muted);">
+        <span x-text="offset + 1"></span> – <span x-text="Math.min(offset + limit, total)"></span>
+        of <span x-text="total"></span>
+      </span>
+      <button class="btn btn-sm" :disabled="offset + limit >= total" @click="nextPage()">Next &#8594;</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+function gridZones() {
+  return {
+    ...Portal.gridSnapshotMixin(),
+    ...Portal.exportMixin(),
+    zones: [],
+    viewOptions: [],   // [{view_name, zone_count}] from view-summary
+    kindCounts: {},    // {kind: total_count} from view-kind-summary
+    allTotal: 0,       // total zones in snapshot (pre-filter)
+    total: 0,
+    limit: 200,
+    offset: 0,
+    kind: "",
+    viewName: "",
+    search: "",
+    nsMode: "",
+    loading: true,
+
+    kindBadge(k) {
+      const map = {
+        'Authoritative': 'badge-authoritative',
+        'Delegation': 'badge-delegation',
+        'Auto-created': 'badge-auto-created',
+        'Forward': 'badge-forward',
+        'Stub': 'badge-stub',
+      };
+      return map[k] || 'badge-authoritative';
+    },
+
+    setKindFilter(k) {
+      this.kind = this.kind === k ? '' : k;
+      this.reset();
+    },
+
+    setViewFilter(v) {
+      this.viewName = this.viewName === v ? '' : v;
+      this.reset();
+    },
+
+    setNsModeFilter(m) {
+      this.nsMode = this.nsMode === m ? '' : m;
+      this.reset();
+    },
+
+    clearFilters() {
+      this.kind = '';
+      this.viewName = '';
+      this.search = '';
+      this.nsMode = '';
+      this.reset();
+    },
+
+    async init() {
+      // Read URL params for deep-linking from overview
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('kind'))      this.kind     = params.get('kind');
+      if (params.get('view_name')) this.viewName = params.get('view_name');
+      if (params.get('search'))    this.search   = params.get('search');
+      if (params.get('ns_mode'))   this.nsMode   = params.get('ns_mode');
+      if (params.get('ns_group')) {
+        // When deep-linking by ns_group, force nsMode to "group" and pass group
+        this.nsMode   = 'group';
+        this._nsGroup = params.get('ns_group');
+      }
+      await this.initSnapshotPicker();
+      await this.load();
+    },
+
+    async load() {
+      // Load view summary for dropdown + kind summary for stat cards
+      const [vsResp, ksResp] = await Promise.all([
+        Portal.apiFetch(this.gridApi("/api/grid/zones/view-summary")),
+        Portal.apiFetch(this.gridApi("/api/grid/zones/view-kind-summary")),
+      ]);
+      if (vsResp && vsResp.ok) this.viewOptions = await vsResp.json();
+      if (ksResp && ksResp.ok) {
+        const ks = await ksResp.json();
+        const kindMap = {};
+        let total = 0;
+        for (const row of ks) {
+          kindMap[row.zone_kind] = (kindMap[row.zone_kind] || 0) + row.zone_count;
+          total += row.zone_count;
+        }
+        this.kindCounts = kindMap;
+        this.allTotal = total;
+      }
+      await this.fetchZones();
+    },
+
+    reset() {
+      this.offset = 0;
+      this.fetchZones();
+    },
+
+    async fetchZones() {
+      this.loading = true;
+      const params = new URLSearchParams({ limit: this.limit, offset: this.offset });
+      if (this.kind)            params.set("zone_kind",  this.kind);
+      if (this.viewName)        params.set("view_name",  this.viewName);
+      if (this.search.trim())   params.set("search",     this.search.trim());
+      if (this.nsMode)          params.set("ns_mode",    this.nsMode);
+      if (this._nsGroup)        params.set("ns_group",   this._nsGroup);
+      const resp = await Portal.apiFetch(this.gridApi(`/api/grid/zones?${params}`));
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.zones = data.items;
+        this.total = data.total;
+      }
+      this.loading = false;
+    },
+
+    prevPage() {
+      this.offset = Math.max(0, this.offset - this.limit);
+      this.fetchZones();
+    },
+
+    nextPage() {
+      this.offset += this.limit;
+      this.fetchZones();
+    },
+
+    // ── Export ──────────────────────────────────────────────────────
+    async openExportZones() {
+      const fields = [
+        { key: 'zone_fqdn',   label: 'Zone FQDN' },
+        { key: 'zone_kind',   label: 'Type' },
+        { key: 'view_name',   label: 'DNS View' },
+        { key: 'ns_mode',     label: 'NS Mode' },
+        { key: 'ns_group',    label: 'NS Group' },
+        { key: 'ns_servers',  label: 'NS Servers',  get: z => (z.ns_servers  || []).join('; ') },
+        { key: 'fwd_servers', label: 'Fwd Servers', get: z => (z.fwd_servers || []).join('; ') },
+        { key: 'stub_members',label: 'Stub Members',get: z => (z.stub_members|| []).join('; ') },
+      ];
+      const dismiss = Portal.syncToast(`Fetching zones for export…`);
+      try {
+        const rows = await this._fetchAllZonesForExport();
+        dismiss();
+        const date = new Date().toISOString().slice(0, 10);
+        this.openExport(`grid-zones-${date}.csv`, fields, rows);
+      } catch (e) {
+        dismiss();
+        Portal.toast('Failed to fetch zones: ' + e.message, 'error');
+      }
+    },
+
+    async _fetchAllZonesForExport() {
+      const base = new URLSearchParams();
+      if (this.kind)          base.set('zone_kind', this.kind);
+      if (this.viewName)      base.set('view_name', this.viewName);
+      if (this.search.trim()) base.set('search',    this.search.trim());
+      if (this.nsMode)        base.set('ns_mode',   this.nsMode);
+      if (this._nsGroup)      base.set('ns_group',  this._nsGroup);
+
+      const rows = [];
+      let offset = 0;
+      const limit = 2000;
+      while (true) {
+        base.set('limit', String(limit));
+        base.set('offset', String(offset));
+        const resp = await Portal.apiFetch(this.gridApi(`/api/grid/zones?${base}`));
+        if (!resp || !resp.ok) break;
+        const data = await resp.json();
+        const batch = data.items || [];
+        rows.push(...batch);
+        if (batch.length < limit) break;
+        offset += limit;
+      }
+      return rows;
+    },
+
+    // Override doExport: _exportRows already populated by openExportZones (async pre-fetch)
+    doExport() {
+      const active = this.exportFields.filter(f => f.selected);
+      if (!active.length) { Portal.toast('Select at least one field.', 'warning'); return; }
+      this._exporting = true;
+      try {
+        Portal.csvExport(this.exportFilename, active, this._exportRows);
+        Portal.toast(`CSV downloaded: ${this._exportRows.length} rows, ${active.length} fields`, 'success');
+        this.exportOpen = false;
+      } catch (e) {
+        Portal.toast('Export failed: ' + e.message, 'error');
+      } finally {
+        this._exporting = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

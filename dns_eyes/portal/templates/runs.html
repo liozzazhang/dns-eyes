@@ -1,0 +1,580 @@
+{% extends "base.html" %}
+{% block title %}Runs{% endblock %}
+{% block topbar_title %}Verification Runs{% endblock %}
+{% block content %}
+<style>
+.runs-toolbar { display:flex; gap:12px; margin-bottom:20px; flex-wrap:wrap; align-items:center; }
+.runs-meta { margin-left:auto; font-size:0.82rem; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.pager { display:flex; align-items:center; gap:6px; margin-top:16px; justify-content:center; flex-wrap:wrap; }
+.pager-btn {
+  display:inline-flex; align-items:center; justify-content:center;
+  min-width:34px; height:34px; padding:0 10px;
+  border:1px solid var(--border); border-radius:8px;
+  background:var(--bg-card); color:var(--text-muted);
+  font-size:0.82rem; font-weight:600; cursor:pointer;
+  transition:background .15s, color .15s, border-color .15s;
+}
+.pager-btn:hover:not([disabled]) { background:var(--accent-dim); color:var(--accent); border-color:var(--accent); }
+.pager-btn[disabled] { opacity:.35; cursor:default; }
+.pager-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+.pager-ellipsis { color:var(--text-muted); font-size:0.82rem; padding:0 2px; }
+
+.run-row { cursor: pointer; }
+.run-row:hover { background: var(--bg-hover); }
+
+.run-id-cell { font-family:'JetBrains Mono',monospace; font-size:0.78rem; color:var(--text-muted); }
+.run-dc { font-weight:700; font-size:0.88rem; letter-spacing:0.3px; }
+.run-duration { font-family:'JetBrains Mono',monospace; font-size:0.78rem; color:var(--text-muted); }
+.run-source { font-size:0.7rem; font-weight:600; text-transform:uppercase; color:var(--text-dim); letter-spacing:0.3px; }
+
+/* source badges are in portal.css as .src-badge */
+
+/* live-running banner */
+.running-strip {
+  margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px;
+}
+.running-dc-item {
+  display:inline-flex; align-items:center; gap:8px;
+  padding:6px 14px; border-radius:8px;
+  background:rgba(35,134,54,.1); border:1px solid rgba(35,134,54,.3);
+  font-size:0.82rem;
+}
+.running-dot {
+  width:8px; height:8px; border-radius:50%;
+  background:#3fb950; flex-shrink:0;
+  animation:run-pulse 1.4s ease-in-out infinite;
+}
+.queued-dot {
+  width:8px; height:8px; border-radius:50%;
+  background:var(--warn, #d29922); flex-shrink:0;
+  animation:run-pulse 2s ease-in-out infinite;
+}
+@keyframes run-pulse {
+  0%,100% { opacity:1; transform:scale(1); }
+  50%      { opacity:.4; transform:scale(.7); }
+}
+
+.param-tag {
+  display:inline-block; padding:1px 6px; border-radius:3px;
+  font-size:0.68rem; font-weight:600; white-space:nowrap;
+  font-family:'JetBrains Mono',monospace;
+  background:var(--accent-dim, rgba(56,139,253,.1)); color:var(--accent); border:1px solid rgba(56,139,253,.25);
+}
+.params-wrap { display:flex; flex-wrap:wrap; gap:3px; max-width:280px; }
+.btn-icon {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:28px; height:28px; padding:0; border-radius:6px;
+  border:1px solid var(--border); background:var(--bg-surface); color:var(--text-muted);
+  font-size:0.88rem; cursor:pointer; transition:all .15s;
+}
+.btn-icon:hover:not([disabled]) { background:var(--accent-dim, rgba(56,139,253,.1)); color:var(--accent); border-color:var(--accent); }
+.btn-icon[disabled] { opacity:.35; cursor:default; }
+
+/* ── Retry run modal (shared with DC Jobs style) ──────────────────── */
+.vc-modal-backdrop {
+  position:fixed; inset:0; z-index:2000; background:rgba(0,0,0,.55);
+  display:flex; align-items:center; justify-content:center; padding:20px;
+}
+.vc-modal {
+  background:var(--bg-card); color:var(--text); border:1px solid var(--border);
+  border-radius:12px; display:flex; flex-direction:column; max-height:92vh; overflow:auto;
+}
+.vc-modal-header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:16px 20px; border-bottom:1px solid var(--border);
+}
+.vc-modal-header h3 { margin:0; font-size:1rem; }
+.vc-modal-close {
+  background:none; border:none; color:var(--text-muted); font-size:1.2rem;
+  cursor:pointer; padding:0 4px; line-height:1;
+}
+.vc-modal-close:hover { color:var(--text); }
+.vc-modal-body { padding:20px; flex:1; overflow:auto; }
+.vc-modal-footer {
+  display:flex; gap:10px; justify-content:flex-end;
+  padding:14px 20px; border-top:1px solid var(--border);
+}
+.vc-btn {
+  padding:7px 16px; border-radius:8px; font-size:0.85rem; font-weight:600;
+  cursor:pointer; border:1px solid var(--border); background:var(--bg-surface);
+  color:var(--text-muted); transition:all .15s;
+}
+.vc-btn:hover { border-color:var(--accent); color:var(--accent); }
+.vc-btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+.vc-btn.primary:hover { filter:brightness(1.1); }
+.rp-form { display:flex; flex-direction:column; gap:14px; }
+.rp-field { display:flex; flex-direction:column; gap:6px; }
+.rp-field label { font-size:0.78rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.4px; }
+.rp-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.rp-chip {
+  padding:4px 12px; border-radius:999px; font-size:0.78rem; font-weight:600;
+  border:1px solid var(--border); cursor:pointer; transition:all .15s;
+  background:var(--bg-surface); color:var(--text-muted);
+}
+.rp-chip:hover { border-color:var(--accent); color:var(--accent); }
+.rp-chip.active { background:var(--accent-dim,rgba(56,139,253,.12)); color:var(--accent); border-color:var(--accent); }
+.rp-input {
+  width:100%; padding:7px 12px; border-radius:8px; font-size:0.85rem;
+  border:1px solid var(--border); background:var(--bg-deep); color:var(--text);
+  font-family:'JetBrains Mono',monospace;
+}
+.rp-input:focus { outline:none; border-color:var(--accent); }
+.rp-hint { font-size:0.74rem; color:var(--text-dim); margin-top:2px; }
+.rp-divider { border:none; border-top:1px solid var(--border); margin:0; }
+</style>
+
+<div x-data="runsData()">
+  <div class="runs-toolbar">
+    <select class="form-input" style="width:auto;" x-model="filter_dc" @change="goPage(1)">
+      <option value="">All DCs</option>
+      <template x-for="dc in dc_options" :key="dc">
+        <option :value="dc" x-text="dc.toUpperCase()"></option>
+      </template>
+    </select>
+    <select class="form-input" style="width:auto;" x-model="filter_status" @change="goPage(1)">
+      <option value="">All statuses</option>
+      <option value="success">Success</option>
+      <option value="failure">Failure</option>
+    </select>
+    <select class="form-input" style="width:auto;" x-model.number="pageSize" @change="goPage(1)">
+      <option value="20">20 / page</option>
+      <option value="50">50 / page</option>
+      <option value="100">100 / page</option>
+    </select>
+    <span class="runs-meta" x-show="total > 0" x-text="total + ' run' + (total !== 1 ? 's' : '') + ' total'"></span>
+  </div>
+
+  <!-- Live running DCs banner -->
+  <template x-if="runningDcs.length > 0">
+    <div class="running-strip">
+      <template x-for="dc in runningDcs" :key="dc.dc_name">
+        <div class="running-dc-item">
+          <span :class="dc.status === 'running' ? 'running-dot' : 'queued-dot'"></span>
+          <span class="run-dc" x-text="dc.dc_name.toUpperCase()"></span>
+          <span class="badge" :class="dc.status === 'running' ? 'badge-ok' : 'badge-warn'"
+            x-text="dc.status.toUpperCase()"></span>
+          <span class="run-duration" x-text="liveElapsed(dc.updated_at)"></span>
+        </div>
+      </template>
+    </div>
+  </template>
+
+  <div class="card">
+    <div class="card-body" style="padding:0;">
+      <template x-if="runs.length === 0 && !loading">
+        <div class="empty-state">
+          <h3>No runs found</h3>
+          <p>Adjust filters or run a verification first</p>
+        </div>
+      </template>
+      <table class="data-table" x-show="runs.length > 0">
+        <thead>
+          <tr>
+            <th style="width:80px;">Status</th>
+            <th style="width:90px;">DC</th>
+            <th>Run ID</th>
+            <th style="width:90px;">Duration</th>
+            <th>Parameters</th>
+            <th style="width:60px;">Source</th>
+            <th style="width:140px;">Started</th>
+            <th style="width:44px;"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="run in runs" :key="run.run_id">
+            <tr class="run-row" @click="window.location='/portal/run/' + run.run_id">
+              <td>
+                <span class="badge" :class="run.status === 'success' ? 'badge-ok' : run.status === 'failure' ? 'badge-fail' : 'badge-warn'" x-text="run.status"></span>
+                <template x-if="run.metadata?.retry_events?.length > 0 && !run.metadata?.retrying_in_progress">
+                  <span class="badge" style="background:rgba(147,112,219,.18);color:#b09af0;border-color:rgba(147,112,219,.35);font-size:0.65rem;margin-left:4px;" title="This run has item-level retries">RETRIED</span>
+                </template>
+                <template x-if="run.metadata?.retrying_in_progress && Object.keys(run.metadata.retrying_in_progress).length > 0">
+                  <span style="display:inline-flex;align-items:center;gap:4px;margin-left:4px;">
+                    <span class="spin-sm"></span>
+                    <span style="font-size:0.65rem;color:#b09af0;font-weight:700;">RETRYING</span>
+                  </span>
+                </template>
+              </td>
+              <td><span class="run-dc" x-text="(run.dc_filter || 'all').toUpperCase()"></span></td>
+              <td><span class="run-id-cell" x-text="run.run_id"></span></td>
+              <td><span class="run-duration" x-text="formatDuration(run)"></span></td>
+              <td>
+                <template x-if="getRunParams(run)">
+                  <div class="params-wrap">
+                    <template x-for="tag in paramTags(run)" :key="tag">
+                      <span class="param-tag" x-text="tag"></span>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="!getRunParams(run)">
+                  <span style="font-size:0.78rem; color:var(--text-dim);">defaults</span>
+                </template>
+              </td>
+              <td>
+                <span class="src-badge"
+                  :class="{'manual': (run.metadata?.source === 'manual'), 'scheduler': (run.metadata?.source === 'scheduler'), 'retry': (run.metadata?.source === 'retry' || run.metadata?.source === 'retry_failed')}"
+                  x-text="(run.metadata?.source === 'retry' || run.metadata?.source === 'retry_failed') ? 'RETRY' : run.metadata?.source === 'manual' ? 'MANUAL' : run.metadata?.source === 'scheduler' ? 'SCHED' : (run.metadata?.source || '—')">
+                </span>
+              </td>
+              <td x-text="Portal.formatDate(run.started_at)" style="font-size:0.82rem;"></td>
+              <td @click.stop style="text-align:center; width:40px;">
+                <template x-if="Portal.canManageJobs() && (run.dc_filter || Object.keys(run.dcs || {}).length === 1)">
+                  <button
+                    class="btn-retry"
+                    :class="{ submitting: retryModal.submitting && retryModal.runId === run.run_id }"
+                    title="Retry this run"
+                    :disabled="retryModal.submitting && retryModal.runId === run.run_id"
+                    @click.stop="openRetryModal(run)"
+                    x-text="(retryModal.submitting && retryModal.runId === run.run_id) ? '…' : '↺'">
+                  </button>
+                </template>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="pager" x-show="totalPages > 1">
+    <button class="pager-btn" :disabled="page <= 1" @click="goPage(page - 1)">&lsaquo; Prev</button>
+    <template x-for="p in visiblePages" :key="p">
+      <template x-if="p === '...'">
+        <span class="pager-ellipsis">&hellip;</span>
+      </template>
+      <template x-if="p !== '...'">
+        <button class="pager-btn" :class="p === page ? 'active' : ''" @click="goPage(p)" x-text="p"></button>
+      </template>
+    </template>
+    <button class="pager-btn" :disabled="page >= totalPages" @click="goPage(page + 1)">Next &rsaquo;</button>
+  </div>
+
+  <!-- ── Retry modal ─────────────────────────────────────────────────── -->
+  <template x-if="retryModal.open">
+    <div class="vc-modal-backdrop" @click.self="retryModal.open = false">
+      <div class="vc-modal" style="width:520px;" @keydown.escape.window="retryModal.open = false">
+        <div class="vc-modal-header">
+          <h3><span x-text="retryModal.failedFeatures.length > 0 ? 'Retry — ' : 'Retry Run — '"></span><span x-text="retryModal.dc.toUpperCase()"></span></h3>
+          <button class="vc-modal-close" @click="retryModal.open = false">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <template x-if="retryModal.loading">
+            <div style="text-align:center; padding:20px 0; color:var(--text-muted);">Loading DC config…</div>
+          </template>
+          <template x-if="!retryModal.loading">
+            <div class="rp-form">
+              <template x-if="retryModal.failedFeatures.length > 0">
+                <div class="rp-field">
+                  <label>Failed Features <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--danger);">(retry only these)</span></label>
+                  <div class="rp-chips">
+                    <template x-for="f in retryModal.failedFeatures" :key="f">
+                      <span class="rp-chip"
+                        :class="{ active: retryModal.features.includes(f) }"
+                        @click="toggleChip(retryModal.features, f)"
+                        x-text="f"></span>
+                    </template>
+                  </div>
+                  <div class="rp-hint">Deselect to skip a feature. All selected = retry all failed.</div>
+                </div>
+                <hr class="rp-divider">
+              </template>
+              <div class="rp-field">
+                <label>Target Filter</label>
+                <div class="rp-chips">
+                  <span class="rp-chip" :class="{ active: retryModal.targets.includes('probe') }"
+                    @click="toggleChip(retryModal.targets, 'probe')">Probe</span>
+                  <span class="rp-chip" :class="{ active: retryModal.targets.includes('infoblox') }"
+                    @click="toggleChip(retryModal.targets, 'infoblox')">Infoblox</span>
+                </div>
+                <div class="rp-hint">Which check categories to run. Default: both.</div>
+              </div>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Roles</label>
+                <div class="rp-chips">
+                  <template x-for="r in retryModal.availableRoles" :key="r">
+                    <span class="rp-chip" :class="{ active: retryModal.roles.includes(r) }"
+                      @click="toggleChip(retryModal.roles, r)" x-text="r.toUpperCase()"></span>
+                  </template>
+                  <template x-if="retryModal.availableRoles.length === 0">
+                    <span style="font-size:0.78rem; color:var(--text-dim);">— all roles —</span>
+                  </template>
+                </div>
+                <div class="rp-hint">Select roles to include. Default: all roles.</div>
+              </div>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Instance Filter</label>
+                <input class="rp-input" type="text" placeholder="e.g. NS101 (leave empty for all)"
+                  x-model="retryModal.instance">
+                <div class="rp-hint">Run only for a specific Infoblox instance name.</div>
+              </div>
+              <hr class="rp-divider">
+              <div class="rp-field">
+                <label>Probe Region</label>
+                <div class="rp-chips">
+                  <template x-for="pr in retryModal.availableProbes" :key="pr">
+                    <span class="rp-chip" :class="{ active: retryModal.probeRegions.includes(pr) }"
+                      @click="toggleChip(retryModal.probeRegions, pr)" x-text="pr"></span>
+                  </template>
+                  <template x-if="retryModal.availableProbes.length === 0">
+                    <span style="font-size:0.78rem; color:var(--text-dim);">— DC default —</span>
+                  </template>
+                </div>
+                <div class="rp-hint">Override probe regions. Default: DC config setting.</div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-btn" @click="retryModal.open = false">Cancel</button>
+          <button class="vc-btn primary" :disabled="retryModal.loading || retryModal.submitting"
+            @click="submitRetry()">
+            <span x-text="retryModal.submitting ? 'Queuing…' : '↺ Retry'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script>
+function runsData() {
+  return {
+    loading: true,
+    runs: [],
+    dc_options: [],
+    filter_dc: "",
+    filter_status: "",
+    page: 1,
+    pageSize: 20,
+    total: 0,
+    schedules: [],
+    pollerHandle: null,
+    retryModal: {
+      open: false,
+      runId: null,
+      dc: '',
+      targets: ['probe', 'infoblox'],
+      roles: [],
+      availableRoles: [],
+      features: [],         // empty = all; pre-populated with failed feature IDs
+      failedFeatures: [],   // read-only list of failed feature IDs for the chip row
+      instance: '',
+      probeRegions: [],
+      availableProbes: [],
+      loading: false,
+      submitting: false,
+    },
+
+    get totalPages() {
+      return Math.max(1, Math.ceil(this.total / this.pageSize));
+    },
+
+    get visiblePages() {
+      const tp = this.totalPages;
+      if (tp <= 7) return Array.from({length: tp}, (_, i) => i + 1);
+      const pages = [];
+      const cur = this.page;
+      pages.push(1);
+      if (cur > 3) pages.push("...");
+      for (let i = Math.max(2, cur - 1); i <= Math.min(tp - 1, cur + 1); i++) pages.push(i);
+      if (cur < tp - 2) pages.push("...");
+      pages.push(tp);
+      return pages;
+    },
+
+    formatDuration(run) {
+      if (!run.started_at) return '—';
+      const start = new Date(run.started_at);
+      const end = run.finished_at ? new Date(run.finished_at) : null;
+      if (!end) return '…';
+      const sec = Math.round((end - start) / 1000);
+      if (sec < 60) return sec + 's';
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return m + 'm' + (s ? ' ' + s + 's' : '');
+    },
+
+    getRunParams(run) {
+      return (run.metadata && run.metadata.run_params) || null;
+    },
+
+    paramTags(run) {
+      const p = this.getRunParams(run);
+      if (!p) return [];
+      const tags = [];
+      if (p.target_filter) tags.push('targets:' + p.target_filter.join(','));
+      if (p.roles) tags.push('roles:' + p.roles.map(r => r.toUpperCase()).join(','));
+      if (p.instance) tags.push('inst:' + p.instance);
+      if (p.probe_region) tags.push('probes:' + p.probe_region);
+      return tags;
+    },
+
+    get runningDcs() {
+      return this.schedules.filter(s => s.status === 'running' || s.status === 'queued');
+    },
+
+    liveElapsed(t) {
+      if (!t) return '';
+      const sec = Math.round((Date.now() - new Date(t).getTime()) / 1000);
+      if (sec < 60) return sec + 's';
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return m + 'm' + (s ? ' ' + s + 's' : '');
+    },
+
+    async loadSchedules() {
+      const resp = await Portal.apiFetch('/api/schedules');
+      if (!resp || !resp.ok) return;
+      const data = await resp.json();
+      const prevRunning = new Set(this.schedules.filter(s => s.status === 'running' || s.status === 'queued').map(s => s.dc_name));
+      this.schedules = data.schedules || [];
+      const nowRunning = new Set(this.schedules.filter(s => s.status === 'running' || s.status === 'queued').map(s => s.dc_name));
+      // A DC just finished → reload runs list so the completed run appears immediately
+      const justFinished = [...prevRunning].filter(dc => !nowRunning.has(dc));
+      if (justFinished.length > 0) await this.load();
+      if (nowRunning.size > 0) this._ensurePoller();
+      else this._clearPoller();
+    },
+
+    _ensurePoller() {
+      if (this.pollerHandle) return;
+      this.pollerHandle = setInterval(() => this.loadSchedules(), 5000);
+    },
+
+    _clearPoller() {
+      if (this.pollerHandle) { clearInterval(this.pollerHandle); this.pollerHandle = null; }
+    },
+
+    async init() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("dc")) this.filter_dc = params.get("dc");
+      if (params.get("status")) this.filter_status = params.get("status");
+      if (params.get("page")) this.page = parseInt(params.get("page"), 10) || 1;
+      const dcResp = await Portal.apiFetch("/api/dcs");
+      if (dcResp && dcResp.ok) {
+        this.dc_options = (await dcResp.json()).map(d => d.dc_name).sort();
+      }
+      await this.load();
+      await this.loadSchedules();
+    },
+
+    async goPage(p) {
+      this.page = Math.max(1, Math.min(p, this.totalPages || 1));
+      await this.load();
+      const url = new URL(window.location);
+      if (this.page > 1) url.searchParams.set("page", this.page);
+      else url.searchParams.delete("page");
+      if (this.filter_dc) url.searchParams.set("dc", this.filter_dc);
+      else url.searchParams.delete("dc");
+      if (this.filter_status) url.searchParams.set("status", this.filter_status);
+      else url.searchParams.delete("status");
+      history.replaceState(null, "", url);
+    },
+
+    async load() {
+      this.loading = true;
+      let url = "/api/runs?page=" + this.page + "&page_size=" + this.pageSize;
+      if (this.filter_dc) url += "&dc=" + encodeURIComponent(this.filter_dc);
+      if (this.filter_status) url += "&status=" + encodeURIComponent(this.filter_status);
+
+      const resp = await Portal.apiFetch(url);
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        this.runs = data.items;
+        this.total = data.total;
+      }
+      this.loading = false;
+    },
+
+    toggleChip(arr, val) {
+      const idx = arr.indexOf(val);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(val);
+    },
+
+    async openRetryModal(run) {
+      if (!Portal.canManageJobs()) return;
+      const m = this.retryModal;
+      const dc = run.dc_filter || Object.keys(run.dcs || {})[0] || '';
+      m.runId = run.run_id;
+      m.dc = dc;
+      m.loading = true;
+      m.submitting = false;
+      m.availableRoles = [];
+      m.availableProbes = [];
+      m.failedFeatures = [];
+      m.features = [];
+
+      const p = (run.metadata && run.metadata.run_params) || {};
+      m.targets = p.target_filter ? [...p.target_filter] : ['probe', 'infoblox'];
+      m.roles = p.roles ? [...p.roles] : [];
+      m.instance = p.instance || '';
+      m.probeRegions = p.probe_region ? p.probe_region.split(',').map(s => s.trim()).filter(Boolean) : [];
+
+      // Pre-select failed features when the run has failures (same logic as run_detail).
+      if (run.status !== 'success') {
+        const failed = new Set();
+        for (const dcData of Object.values(run.dcs || {})) {
+          for (const roleData of Object.values(dcData.roles || {})) {
+            for (const [fid, feat] of Object.entries(roleData.features || {})) {
+              if (feat.status !== 'success') failed.add(fid);
+            }
+          }
+        }
+        m.failedFeatures = [...failed].sort();
+        m.features = [...m.failedFeatures];
+      }
+
+      m.open = true;
+
+      try {
+        const resp = await Portal.apiFetch('/api/dcs/' + encodeURIComponent(dc));
+        if (resp && resp.ok) {
+          const dcData = await resp.json();
+          m.availableRoles = Object.keys(dcData.roles || {});
+          m.availableProbes = dcData.probes || [];
+          if (!p.roles) m.roles = [...m.availableRoles];
+          if (!p.probe_region) m.probeRegions = [...m.availableProbes];
+        }
+      } catch (e) { console.error('Failed to load DC config for retry modal', e); }
+      m.loading = false;
+    },
+
+    async submitRetry() {
+      const m = this.retryModal;
+      if (!Portal.canManageJobs() || m.submitting || !m.runId) return;
+      m.submitting = true;
+      const body = {};
+      const allTargets = m.targets.length === 2 && m.targets.includes('probe') && m.targets.includes('infoblox');
+      if (!allTargets) body.target_filter = [...m.targets];
+      if (m.availableRoles.length > 0 && m.roles.length < m.availableRoles.length)
+        body.roles = [...m.roles];
+      if (m.instance.trim()) body.instance = m.instance.trim();
+      else body.instance = '';
+      if (m.availableProbes.length > 0 && m.probeRegions.length < m.availableProbes.length)
+        body.probe_region = m.probeRegions.join(',');
+      if (m.features.length > 0) body.features = [...m.features];
+      m.open = false;
+      try {
+        const resp = await Portal.apiFetch('/api/runs/' + encodeURIComponent(m.runId) + '/retry', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        if (resp && resp.ok) {
+          const data = await resp.json();
+          Portal.toast('Retry queued for ' + (data.dc || m.dc || '').toUpperCase(), 'success');
+          // Start polling so the running banner appears immediately
+          await this.loadSchedules();
+        } else if (resp) {
+          const err = await resp.json().catch(() => ({}));
+          Portal.toast(err.detail || 'Failed to retry', 'error');
+        }
+      } finally {
+        m.submitting = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

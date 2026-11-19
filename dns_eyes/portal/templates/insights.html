@@ -1,0 +1,438 @@
+{% extends "base.html" %}
+{% block title %}Global Insights{% endblock %}
+{% block topbar_title %}Global Insights{% endblock %}
+
+{% block head %}
+<!-- Leaflet 1.9.4 (BSD-2-Clause) — vendored, see static/vendor/README.md -->
+<link rel="stylesheet" href="/portal/static/vendor/leaflet/leaflet.css">
+<script src="/portal/static/vendor/leaflet/leaflet.js"></script>
+<!-- Leaflet.markercluster 1.5.3 (MIT) for overlapping DCs -->
+<link rel="stylesheet" href="/portal/static/vendor/leaflet-markercluster/MarkerCluster.css">
+<link rel="stylesheet" href="/portal/static/vendor/leaflet-markercluster/MarkerCluster.Default.css">
+<script src="/portal/static/vendor/leaflet-markercluster/leaflet.markercluster.js"></script>
+<script src="/portal/static/js/dc_coordinates.js?v={{ v }}"></script>
+<script src="/portal/static/js/world_map.js?v={{ v }}"></script>
+<style>
+  .dark-popup .leaflet-popup-content-wrapper {
+    background: #161b22; color: #e6edf3; border-radius: 8px;
+    border: 1px solid #30363d; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  }
+  .dark-popup .leaflet-popup-tip { background: #161b22; }
+  .dc-label-tooltip {
+    background: transparent !important; border: none !important;
+    box-shadow: none !important; color: #8b949e !important;
+    font-size: 9px !important; font-weight: 700 !important;
+    font-family: Inter, system-ui, sans-serif !important;
+    letter-spacing: 0.5px;
+  }
+  .dc-label-tooltip::before { display: none !important; }
+  .marker-cluster-small, .marker-cluster-medium, .marker-cluster-large {
+    background: transparent !important;
+    border: none !important;
+  }
+  .marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div {
+    background: transparent !important;
+  }
+  @keyframes pulse-ring-anim {
+    0%   { r: 8;  opacity: 0.6; }
+    100% { r: 20; opacity: 0; }
+  }
+  .pulse-ring { animation: pulse-ring-anim 2s infinite; }
+  .refresh-selector {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+  .refresh-selector select {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    padding: 4px 8px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .refresh-indicator {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ok); display: inline-block;
+    animation: pulse-dot 2s infinite;
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; } 50% { opacity: 0.4; }
+  }
+  .summary-strip {
+    display: flex; gap: 16px; flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .summary-pill {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .summary-pill .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+  }
+  .status-table-section { margin-top: 24px; }
+  .probe-label-tooltip {
+    background: transparent !important; border: none !important;
+    box-shadow: none !important; color: #58a6ff !important;
+    font-size: 9px !important; font-weight: 700 !important;
+    font-family: Inter, system-ui, sans-serif !important;
+    letter-spacing: 0.5px;
+  }
+  .probe-label-tooltip::before { display: none !important; }
+  .dc-cluster-icon { background: transparent !important; border: none !important; }
+  .dc-cluster-tooltip {
+    background: #161b22 !important; color: #e6edf3 !important;
+    border: 1px solid #30363d !important; border-radius: 6px !important;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5) !important;
+    padding: 8px 12px !important; white-space: nowrap;
+  }
+  .dc-cluster-tooltip::before { border-right-color: #30363d !important; }
+  .arc-glow-outer, .arc-glow-inner { pointer-events: none; }
+  .arc-trail { pointer-events: none; }
+  .latency-filter-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-card);
+  }
+  .latency-filter-bar label {
+    font-size: 0.82rem; color: var(--text-muted); white-space: nowrap;
+  }
+  .latency-filter-bar select {
+    background: var(--bg-surface); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text);
+    padding: 4px 8px; font-size: 0.82rem; cursor: pointer;
+    max-width: 320px;
+  }
+  .latency-legend {
+    display: flex; gap: 6px; align-items: center; margin-left: auto;
+    font-size: 0.78rem; color: var(--text-muted);
+  }
+  .latency-chip {
+    display: flex; align-items: center; gap: 5px;
+    padding: 3px 10px; border-radius: 12px; cursor: pointer;
+    border: 1px solid transparent; transition: all 0.2s ease;
+    user-select: none; font-weight: 600; font-size: 0.75rem;
+  }
+  .latency-chip.active { border-color: currentColor; }
+  .latency-chip:not(.active) { opacity: 0.3; filter: grayscale(0.8); }
+  .latency-chip:hover { opacity: 1; filter: none; }
+  .latency-chip .ldot {
+    width: 8px; height: 8px; border-radius: 50%;
+    box-shadow: 0 0 6px currentColor;
+  }
+  .leaflet-control-layers {
+    background: rgba(22,27,34,0.92) !important;
+    border: 1px solid #30363d !important;
+    border-radius: 8px !important;
+    color: #e6edf3 !important;
+    font-family: Inter, system-ui, sans-serif !important;
+    font-size: 0.82rem !important;
+    padding: 8px 12px !important;
+  }
+  .leaflet-control-layers label {
+    color: #e6edf3 !important;
+  }
+  .leaflet-control-layers-separator {
+    border-color: #30363d !important;
+  }
+  .leaflet-container .leaflet-control-attribution {
+    background: rgba(22,27,34,0.8);
+    color: #6e7681;
+  }
+  .leaflet-container .leaflet-control-attribution a { color: #8b949e; }
+</style>
+{% endblock %}
+
+{% block topbar_actions %}
+<div class="refresh-selector" x-data="refreshControl()">
+  <span class="refresh-indicator" x-show="autoRefresh"></span>
+  <label>Refresh:</label>
+  <select x-model="interval" @change="onIntervalChange()">
+    <option value="10000">10s</option>
+    <option value="30000" selected>30s</option>
+    <option value="60000">1m</option>
+    <option value="300000">5m</option>
+    <option value="0">Manual</option>
+  </select>
+  <button class="btn btn-sm" @click="refresh()">Refresh Now</button>
+</div>
+{% endblock %}
+
+{% block content %}
+<div x-data="insightsPage()">
+
+  <!-- Summary pills -->
+  <div class="summary-strip">
+    <div class="summary-pill" title="All verify features passed (probe checks + infoblox checks) in the latest run">
+      <span class="dot" style="background:var(--ok);"></span>
+      <span x-text="counts.healthy">0</span> Healthy
+    </div>
+    <div class="summary-pill" title="More than half but not all verify features passed (partial failure)">
+      <span class="dot" style="background:var(--warn);"></span>
+      <span x-text="counts.degraded">0</span> Degraded
+    </div>
+    <div class="summary-pill" title="Half or fewer verify features passed (major failure)">
+      <span class="dot" style="background:var(--fail);"></span>
+      <span x-text="counts.critical">0</span> Critical
+    </div>
+    <div class="summary-pill" title="No verification run found for this DC yet — run: dns-eyes verify">
+      <span class="dot" style="background:#6e7681;"></span>
+      <span x-text="counts.unknown">0</span> Unknown
+    </div>
+    <div class="summary-pill" title="DC is explicitly disabled in configuration">
+      <span class="dot" style="background:#30363d;"></span>
+      <span x-text="counts.disabled">0</span> Disabled
+    </div>
+  </div>
+
+  <!-- World Map -->
+  <div class="card" style="margin-bottom:24px;">
+    <div class="latency-filter-bar">
+      <label>Latency Query:</label>
+      <select x-model="latencyQuery" @change="onLatencyQueryChange()">
+        <option value="">Median (all instance queries)</option>
+        <template x-for="q in availableQueries" :key="q">
+          <option :value="q" x-text="q"></option>
+        </template>
+      </select>
+      <div class="latency-legend">
+        <span class="latency-chip" :class="{ active: latencyFilter.excellent }"
+          style="color:#00ffc8;" @click="toggleFilter('excellent')"
+          title="Toggle <50ms arcs">
+          <span class="ldot" style="background:#00ffc8;"></span>&lt;50ms
+        </span>
+        <span class="latency-chip" :class="{ active: latencyFilter.normal }"
+          style="color:#f0c040;" @click="toggleFilter('normal')"
+          title="Toggle 50-200ms arcs">
+          <span class="ldot" style="background:#f0c040;"></span>50-200ms
+        </span>
+        <span class="latency-chip" :class="{ active: latencyFilter.high }"
+          style="color:#ff7b3a;" @click="toggleFilter('high')"
+          title="Toggle 200-500ms arcs">
+          <span class="ldot" style="background:#ff7b3a;"></span>200-500ms
+        </span>
+        <span class="latency-chip" :class="{ active: latencyFilter.critical }"
+          style="color:#ff3860;" @click="toggleFilter('critical')"
+          title="Toggle >500ms arcs">
+          <span class="ldot" style="background:#ff3860;"></span>&gt;500ms
+        </span>
+      </div>
+    </div>
+    <div class="card-body" style="padding:0;">
+      <div id="world-map-container"></div>
+    </div>
+  </div>
+
+  <!-- Status Table -->
+  <div class="card status-table-section">
+    <div class="card-header">All Data Centers</div>
+    <div class="card-body" style="padding:0;">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>DC</th>
+            <th>Health</th>
+            <th>Checks</th>
+            <th>Failed</th>
+            <th>Last Check</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="s in statuses" :key="s.dc_name">
+            <tr>
+              <td>
+                <a :href="'/portal/dc/' + s.dc_name" x-text="s.dc_name.toUpperCase()" style="font-weight:600;"></a>
+              </td>
+              <td>
+                <span class="badge health-link"
+                  :class="{
+                    'badge-ok': s.health === 'healthy',
+                    'badge-warn': s.health === 'degraded',
+                    'badge-fail': s.health === 'critical',
+                    'badge-neutral': s.health === 'unknown' || s.health === 'disabled'
+                  }"
+                  :title="({
+                    healthy: 'All verify features passed (' + s.checks_passed + '/' + s.checks_total + ')',
+                    degraded: 'Partial failure: ' + s.checks_passed + '/' + s.checks_total + ' features passed (>50%)',
+                    critical: 'Major failure: ' + s.checks_passed + '/' + s.checks_total + ' features passed (≤50%)',
+                    unknown: 'No verification run found — run: dns-eyes verify',
+                    disabled: 'DC is disabled in configuration'
+                  })[s.health] || s.health"
+                  @click="window.location='/portal/check-results'"
+                  x-text="s.health"></span>
+              </td>
+              <td>
+                <span x-text="s.checks_passed + '/' + s.checks_total"></span>
+              </td>
+              <td>
+                <span :style="s.checks_failed > 0 ? 'color:var(--danger);font-weight:600;' : 'color:var(--text-muted);'"
+                  x-text="s.checks_failed"></span>
+              </td>
+              <td>
+                <span x-text="Portal.formatRelative(s.details && s.details.run_at ? s.details.run_at : s.last_check_at)"></span>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/**
+ * Refresh architecture:
+ *
+ * 1. Backend HealthMonitor runs on a fixed interval (portal.health_check_interval,
+ *    default 30s), performs actual health checks, writes results to SQLite.
+ *
+ * 2. Frontend polling (this page) reads from /api/status at the user-chosen
+ *    interval. Faster frontend polling means quicker UI updates when new data
+ *    arrives, but won't trigger extra backend checks.
+ *
+ * Single polling loop: Alpine insightsPage owns the setInterval.  On each tick
+ * it fetches /api/status, updates both the table (Alpine reactive) and the
+ * map markers (WorldMap.updateMarkers).  The refreshControl component only
+ * dispatches events to insightsPage.
+ */
+
+function refreshControl() {
+  return {
+    interval: "30000",
+    autoRefresh: true,
+    onIntervalChange() {
+      this.autoRefresh = this.interval !== "0";
+      window.dispatchEvent(new CustomEvent("refresh-interval-changed", {
+        detail: { ms: parseInt(this.interval) }
+      }));
+    },
+    refresh() {
+      window.dispatchEvent(new CustomEvent("manual-refresh"));
+    }
+  };
+}
+
+function insightsPage() {
+  const defaultFilter = { excellent: true, normal: true, high: true, critical: true };
+  let savedFilter = defaultFilter;
+  try {
+    const raw = localStorage.getItem("dns-eyes:latencyFilter");
+    if (raw) savedFilter = { ...defaultFilter, ...JSON.parse(raw) };
+  } catch (_) {}
+
+  return {
+    statuses: [],
+    counts: { healthy: 0, degraded: 0, critical: 0, unknown: 0, disabled: 0 },
+    latencyData: null,
+    availableQueries: [],
+    latencyQuery: "",
+    latencyFilter: savedFilter,
+    _pendingQuery: localStorage.getItem("dns-eyes:latencyQuery") || "",
+    _timer: null,
+
+    toggleFilter(band) {
+      this.latencyFilter[band] = !this.latencyFilter[band];
+      localStorage.setItem("dns-eyes:latencyFilter", JSON.stringify(this.latencyFilter));
+      WorldMap.setLatencyFilter(this.latencyFilter);
+    },
+
+    async init() {
+      WorldMap.init("world-map-container");
+      WorldMap.setLatencyFilter(this.latencyFilter);
+
+      await this._poll();
+      await this._pollLatency();
+
+      this._startPolling(30000);
+
+      window.addEventListener("refresh-interval-changed", (e) => {
+        this._stopPolling();
+        const ms = e.detail.ms;
+        if (ms > 0) {
+          this._startPolling(ms);
+        }
+      });
+
+      window.addEventListener("manual-refresh", () => {
+        this._poll();
+        this._pollLatency();
+      });
+    },
+
+    _startPolling(ms) {
+      this._stopPolling();
+      this._timer = setInterval(() => {
+        this._poll();
+        this._pollLatency();
+      }, ms);
+    },
+
+    _stopPolling() {
+      if (this._timer) {
+        clearInterval(this._timer);
+        this._timer = null;
+      }
+    },
+
+    async _poll() {
+      const resp = await Portal.apiFetch("/api/status");
+      if (!resp || !resp.ok) return;
+      const data = await resp.json();
+      this.statuses = data.statuses || [];
+      this.counts = {
+        healthy:  data.healthy  || 0,
+        degraded: data.degraded || 0,
+        critical: data.critical || 0,
+        unknown:  data.unknown  || 0,
+        disabled: data.disabled || 0,
+      };
+      WorldMap.updateMarkers(this.statuses);
+    },
+
+    async _pollLatency() {
+      const wantQuery = this._pendingQuery || this.latencyQuery;
+      let url = "/api/latency/probe-dc";
+      if (wantQuery) {
+        url += "?query=" + encodeURIComponent(wantQuery);
+      }
+      try {
+        const resp = await Portal.apiFetch(url);
+        if (!resp || !resp.ok) return;
+        this.latencyData = await resp.json();
+        this.availableQueries = this.latencyData.available_queries || [];
+        if (this._pendingQuery) {
+          if (this.availableQueries.includes(this._pendingQuery)) {
+            this.latencyQuery = this._pendingQuery;
+          } else {
+            localStorage.removeItem("dns-eyes:latencyQuery");
+          }
+          this._pendingQuery = "";
+        } else if (this.latencyQuery && !this.availableQueries.includes(this.latencyQuery)) {
+          this.latencyQuery = "";
+          localStorage.removeItem("dns-eyes:latencyQuery");
+        }
+        WorldMap.updateProbeMarkers(this.latencyData);
+        WorldMap.updateLatencyArcs(this.latencyData);
+      } catch (_) {}
+    },
+
+    onLatencyQueryChange() {
+      localStorage.setItem("dns-eyes:latencyQuery", this.latencyQuery);
+      this._pollLatency();
+    },
+  };
+}
+</script>
+{% endblock %}

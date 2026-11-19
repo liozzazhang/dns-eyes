@@ -1,0 +1,36 @@
+{# SELinux relabel flag is a comma-separated mount option, not a separate field:
+   correct is "/host:/ctr:ro,Z" — ":ro:Z" is rejected as "too many colons". #}
+{% set rw_opts = (':' ~ selinux_relabel_flag) if selinux_relabel_flag else '' %}
+{% set ro_opts = ':ro' ~ ((',' ~ selinux_relabel_flag) if selinux_relabel_flag else '') %}
+services:
+  dns-eyes:
+    image: {{ dns_eyes_image }}
+    container_name: dns-eyes
+    restart: unless-stopped
+    ports:
+      - "{{ dns_eyes_port }}:8080"
+    env_file:
+      - .env
+{% if dns_eyes_forwarded_allow_ips %}
+    environment:
+{# Behind an HTTPS reverse proxy uvicorn must trust X-Forwarded-Proto, otherwise
+   it builds http:// redirects that browsers block as mixed content. #}
+      FORWARDED_ALLOW_IPS: "{{ dns_eyes_forwarded_allow_ips }}"
+{% endif %}
+    logging:
+      driver: local
+      options:
+        max-size: "50m"
+        max-file: "5"
+    volumes:
+      - "{{ dns_eyes_data_dir }}:/app/data{{ rw_opts }}"
+      - "{{ dns_eyes_backup_dir }}:/app/backups{{ rw_opts }}"
+      - "{{ dns_eyes_reports_dir }}:/app/docs/src{{ rw_opts }}"
+      - "./config/ssh_profiles.yaml:/app/config/ssh_profiles.yaml{{ ro_opts }}"
+      - "./config/.secret:/app/config/.secret{{ ro_opts }}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
