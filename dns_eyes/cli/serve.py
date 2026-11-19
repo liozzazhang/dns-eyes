@@ -75,8 +75,8 @@ def serve(
     \b
     Requires the [server] extra:  pip install dns-eyes[server]
     \b
-    Needs no configuration: the database, keys, verify.yaml and
-    ssh_profiles.yaml are created under $DNS_EYES_DATA_DIR (default ./data)
+    Needs no configuration: the database, keys, datacenters.yaml and
+    ssh.yaml are created under $DNS_EYES_DATA_DIR (default ./data)
     and edited from the portal.
 
     \b

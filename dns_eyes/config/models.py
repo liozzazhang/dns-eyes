@@ -331,17 +331,17 @@ class DCConfigRecord(BaseModel):
         defaults: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> DCConfigRecord:
-        """Build from a single DC entry in ``verify.yaml``.
+        """Build from a single DC entry in ``datacenters.yaml``.
 
         Parameters
         ----------
         dc_name:
             Data-center key (e.g. ``dfw14``).
         dc_data:
-            The ``dcs.<dc>`` dict from ``verify.yaml`` (after YAML anchor
+            The ``dcs.<dc>`` dict from ``datacenters.yaml`` (after YAML anchor
             resolution).
         defaults:
-            The ``defaults`` section from ``verify.yaml``.  Used for
+            The ``defaults`` section from ``datacenters.yaml``.  Used for
             ``probe_region`` and fallback role features.
         """
         defaults = defaults or {}
@@ -577,7 +577,7 @@ class SecretRecord(BaseModel):
     #                ephemeral 0600 file at connect time and passed via ``-i``.
     secret_type: Literal["password", "ssh_key"] = "password"
     # ``db`` — created/managed via the portal API.
-    # ``yaml`` — imported from ssh_profiles.yaml ``secrets:`` (read-only mirror).
+    # ``yaml`` — imported from ssh.yaml ``secrets:`` (read-only mirror).
     source: Literal["db", "yaml"] = "db"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

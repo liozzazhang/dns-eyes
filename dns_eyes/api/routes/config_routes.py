@@ -19,7 +19,27 @@ class ConfigFileResponse(BaseModel):
     path: str
     content: str
     exists: bool
+    title: str = ""
+    description: str = ""
     note: str = ""
+
+
+_FILE_INFO: dict[str, tuple[str, str]] = {
+    "dns-eyes.yaml": (
+        "Server settings",
+        "Port, TLS, login and SSO, Infoblox Grid WAPI. The infoblox section applies on save; the rest after a restart.",
+    ),
+    "datacenters.yaml": (
+        "Data centers & check template",
+        "Import source for DCs and the default check template. After a DC is imported, edit it "
+        "under Admin → DC Sites; changes here apply only on import (Add DC / Reseed).",
+    ),
+    "ssh.yaml": (
+        "SSH access",
+        "How dns-eyes logs in to probes, Infoblox members and the Grid Master. Passwords are "
+        "referenced from Admin → Secrets. Read on every run.",
+    ),
+}
 
 
 class ConfigFileSaveRequest(BaseModel):
@@ -41,14 +61,17 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
 
         exists = p.is_file()
         content = p.read_text(encoding="utf-8") if exists else starter_content(name, _cfg())
-        return ConfigFileResponse(name=name, path=str(p), content=content, exists=exists)
+        title, description = _FILE_INFO.get(name, ("", ""))
+        return ConfigFileResponse(
+            name=name, path=str(p), content=content, exists=exists, title=title, description=description
+        )
 
     def _resolve_config_paths() -> dict[str, Path]:
         cfg = _cfg()
         return {
             "dns-eyes.yaml": cfg.source_path,
-            "verify.yaml": Path(cfg.verification.config),
-            "ssh_profiles.yaml": Path(cfg.verification.ssh_profiles),
+            "datacenters.yaml": Path(cfg.verification.config),
+            "ssh.yaml": Path(cfg.verification.ssh_profiles),
         }
 
     def _apply_live(content: str) -> str:
@@ -130,7 +153,7 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
         )
         header = (
             "# Check Templates — exported from dns-eyes portal DB\n"
-            "# Copy/merge the relevant sections into your verify.yaml\n"
+            "# Copy/merge the relevant sections into your datacenters.yaml\n"
             "#\n"
         )
         return {"content": header + content, "count": len(templates_dict)}
@@ -173,7 +196,7 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
             p.write_text(body.content, encoding="utf-8")
         except OSError as exc:
             # The common cause in production is a read-only bind mount: secret
-            # files like ssh_profiles.yaml are mounted ``:ro`` on purpose, so
+            # files like ssh.yaml are mounted ``:ro`` on purpose, so
             # the container process genuinely cannot write them.  Surface that
             # plainly instead of a bare 500 the UI can only show as
             # "Save failed".
@@ -191,22 +214,22 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
         dependencies=[Depends(require_role(UserRole.ADMIN))],
     )
     async def reseed(dry_run: bool = False):
-        """Reconcile store from config files (verify.yaml as source of truth)."""
+        """Reconcile store from config files (datacenters.yaml as source of truth)."""
         from dns_eyes.config.portal_seed import reconcile_from_source
 
         paths = _resolve_config_paths()
-        verify_path = paths.get("verify.yaml")
-        ssh_path = paths.get("ssh_profiles.yaml")
+        verify_path = paths["datacenters.yaml"]
+        ssh_path = paths["ssh.yaml"]
         store = _get_store()
 
-        if not verify_path or not verify_path.is_file():
-            raise HTTPException(status_code=400, detail="verify.yaml not found")
+        if not verify_path.is_file():
+            raise HTTPException(status_code=400, detail=f"{verify_path} not found")
 
         snapshot = await asyncio.to_thread(source_snapshot_or_502, dc_source, 0)
         result = reconcile_from_source(
             store,
             verify_path,
-            ssh_path or Path("ssh_profiles.yaml"),
+            ssh_path,
             source=snapshot,
             quiet=False,
             dry_run=dry_run,

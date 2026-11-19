@@ -83,7 +83,7 @@ _PORTAL_STATIC = Path(__file__).resolve().parent.parent / "portal" / "static"
 
 
 def _run_portal_seed(store: StoreBase, cfg: DnsEyesConfig, dc_source: DCSourceService | None = None) -> None:
-    """Auto-seed DCs, probes, and check definitions from verify.yaml + ssh_profiles."""
+    """Auto-seed DCs, probes, and check definitions from datacenters.yaml + ssh_profiles."""
     verify_path = Path(cfg.verification.config)
     ssh_path = Path(cfg.verification.ssh_profiles)
     dc_root = cfg.dc_root
@@ -97,7 +97,7 @@ def _run_portal_seed(store: StoreBase, cfg: DnsEyesConfig, dc_source: DCSourceSe
             dc_root = snapshot.dc_root
 
     if not verify_path.is_file():
-        log.warning("verify.yaml not found at %s — skipping portal auto-seed", verify_path)
+        log.warning("datacenters.yaml not found at %s — skipping portal auto-seed", verify_path)
         return
 
     try:
@@ -113,7 +113,7 @@ def _migrate_yaml_secrets(store: StoreBase, cfg: DnsEyesConfig, box: SecretBox) 
     """Encrypt yaml ``secrets:`` entries into the DB on first startup.
 
     Strategy:
-    * Read ``ssh_profiles.yaml`` ``secrets:`` section via the existing
+    * Read ``ssh.yaml`` ``secrets:`` section via the existing
       :class:`ProbeSSHProfile` parser.
     * For every named secret whose value resolves to non-empty plaintext, and
       which is *not* already present in the DB, encrypt it and insert with
@@ -296,7 +296,7 @@ def create_app(
         # secrets and the rest of the portal continue to work.
         #
         # Path convention: ``<config_dir>/.secret/secrets.key`` where
-        # ``config_dir`` is the directory holding ``ssh_profiles.yaml``;
+        # ``config_dir`` is the directory holding ``ssh.yaml``;
         # ``dns-eyes serve`` generates it on first start.
         ssh_path = Path(cfg.verification.ssh_profiles)
         secret_key_file = default_key_file_for_config_dir(ssh_path.parent)

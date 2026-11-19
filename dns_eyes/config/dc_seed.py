@@ -1,4 +1,4 @@
-"""Auto-seed DC configurations from ``verify.yaml`` into the store.
+"""Auto-seed DC configurations from ``datacenters.yaml`` into the store.
 
 Two entry points:
 
@@ -12,7 +12,7 @@ Both are idempotent: existing DC records are never overwritten.
 Instance merging
 ~~~~~~~~~~~~~~~~
 When *dc_root* is provided, each DC's ``compute.yaml`` is loaded and its
-instances are merged with any ``instance_overrides`` from ``verify.yaml``
+instances are merged with any ``instance_overrides`` from ``datacenters.yaml``
 (using :func:`dns_eyes.targets.compute.list_instances_for_role`).  This is
 the same logic the verification runner uses, so the store reflects reality.
 """
@@ -33,11 +33,11 @@ log = logging.getLogger(__name__)
 
 
 def load_verify_yaml(path: Path) -> dict[str, Any]:
-    """Load and return the raw dict from a ``verify.yaml`` file."""
+    """Load and return the raw dict from a ``datacenters.yaml`` file."""
     with path.open(encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
     if not isinstance(data, dict):
-        raise ValueError(f"Invalid verify.yaml structure: {path}")
+        raise ValueError(f"Invalid datacenters.yaml structure: {path}")
     return data
 
 
@@ -47,7 +47,7 @@ def _resolve_repo_root(
 ) -> Path | None:
     """Resolve the ``repo_root`` (parent of ``dc/``) for compute data loading.
 
-    Priority: explicit CLI *dc_root* > verify.yaml ``defaults.dc_root``
+    Priority: explicit CLI *dc_root* > datacenters.yaml ``defaults.dc_root``
     > dns-eyes.yaml ``dc_root``.  Returns ``None`` when unavailable.
     """
     dc_root = explicit_dc_root
@@ -256,7 +256,7 @@ def ensure_all_dcs(
     if not verify_yaml_path.is_file():
         if not quiet:
             print(
-                f"warning: verify.yaml not found at {verify_yaml_path}, skipping DC auto-seed",
+                f"warning: datacenters.yaml not found at {verify_yaml_path}, skipping DC auto-seed",
                 file=sys.stderr,
             )
         return 0
@@ -296,7 +296,7 @@ def backfill_dc_probes(
     *,
     quiet: bool = False,
 ) -> int:
-    """Populate ``probes`` from verify.yaml ``defaults.probe_region`` for DCs that have an empty list.
+    """Populate ``probes`` from datacenters.yaml ``defaults.probe_region`` for DCs that have an empty list.
 
     This handles DCs seeded before the ``probes`` field was introduced.
     """
@@ -317,12 +317,12 @@ def backfill_dc_probes(
             store.dcs.save_dc(dc)
             count += 1
     if not quiet and count:
-        log.info("Backfilled probe_region for %d DC(s) from verify.yaml defaults", count)
+        log.info("Backfilled probe_region for %d DC(s) from datacenters.yaml defaults", count)
     return count
 
 
 def role_overrides_from_verify(dc_data: Any) -> dict[str, dict[str, bool]]:
-    """Role fields a verify.yaml DC entry sets itself, so its template must not replace them."""
+    """Role fields a datacenters.yaml DC entry sets itself, so its template must not replace them."""
     dc_roles_raw = (dc_data.get("roles") if isinstance(dc_data, dict) else None) or {}
     role_overrides: dict[str, dict[str, bool]] = {}
     for role_name, role_data in (dc_roles_raw if isinstance(dc_roles_raw, dict) else {}).items():
@@ -346,10 +346,10 @@ def backfill_role_overrides(
     *,
     quiet: bool = False,
 ) -> int:
-    """Set ``metadata._role_overrides`` on DCs based on verify.yaml DC-level roles.
+    """Set ``metadata._role_overrides`` on DCs based on datacenters.yaml DC-level roles.
 
     For DCs that reference a template, any ``roles:`` keys present in the
-    verify.yaml DC entry are marked as overrides so template inheritance
+    datacenters.yaml DC entry are marked as overrides so template inheritance
     works correctly.  DCs that already have ``_role_overrides`` are skipped.
     """
     if not verify_yaml_path.is_file():
@@ -371,7 +371,7 @@ def backfill_role_overrides(
         count += 1
 
     if not quiet and count:
-        log.info("Backfilled _role_overrides for %d DC(s) from verify.yaml", count)
+        log.info("Backfilled _role_overrides for %d DC(s) from datacenters.yaml", count)
     return count
 
 
@@ -387,7 +387,7 @@ def ensure_dc(
 
     Returns the imported record, or ``None`` if:
     - the DC already exists in the store, or
-    - the DC is not defined in verify.yaml.
+    - the DC is not defined in datacenters.yaml.
     """
     existing = store.dcs.get_dc(dc_name)
     if existing is not None:

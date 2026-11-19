@@ -70,7 +70,7 @@ COPY dns_eyes/          dns_eyes/
 COPY pyproject.toml     pyproject.toml
 COPY README.md          README.md
 
-# All state — database, generated keys, verify.yaml, ssh_profiles.yaml,
+# All state — database, generated keys, datacenters.yaml, ssh.yaml,
 # dns-eyes.yaml, reports, backups — is created on first start in one volume:
 #   -v dns-eyes-data:/app/data
 ENV DNS_EYES_DATA_DIR=/app/data

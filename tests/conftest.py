@@ -13,11 +13,6 @@ def project_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture()
-def verify_config_path(project_root: Path) -> Path:
-    return project_root / "verification" / "config" / "verify.yaml"
-
-
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clear environment variables that could interfere with tests."""

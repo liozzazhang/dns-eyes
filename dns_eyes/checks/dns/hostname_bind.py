@@ -83,7 +83,7 @@ def run(ctx: FeatureContext) -> FeatureResult:
             FEATURE_ID,
             "failure",
             message=(
-                "no anycast (set role.anycast in verify.yaml, "
+                "no anycast (set role.anycast in datacenters.yaml, "
                 "or ensure compute has allowed_address_pairs on instances for this role)"
             ),
         )

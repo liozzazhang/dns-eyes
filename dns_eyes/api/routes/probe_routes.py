@@ -365,7 +365,7 @@ def _make_router(
                 detail=f"Imported {count} Infoblox probe(s)",
                 import_type="infoblox",
                 imported=count,
-                source="verify.yaml dcs + dc/<dc>/compute.yaml instances management IP",
+                source="datacenters.yaml dcs + dc/<dc>/compute.yaml instances management IP",
             )
 
         if import_type == "ssh":
@@ -375,7 +375,7 @@ def _make_router(
                 detail=f"Imported {count} SSH probe(s)",
                 import_type="ssh",
                 imported=count,
-                source="ssh_profiles.yaml probe.regions hosts",
+                source="ssh.yaml probe.regions hosts",
             )
 
         log.warning("import_probes: unsupported import_type=%r", import_type)

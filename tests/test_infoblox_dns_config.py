@@ -326,8 +326,8 @@ def _starter_verify_yaml(tmp_path) -> Path:
     from dns_eyes.config.bootstrap import starter_content
     from dns_eyes.config.loader import DnsEyesConfig
 
-    path = tmp_path / "verify.yaml"
-    path.write_text(starter_content("verify.yaml", DnsEyesConfig()), encoding="utf-8")
+    path = tmp_path / "datacenters.yaml"
+    path.write_text(starter_content("datacenters.yaml", DnsEyesConfig()), encoding="utf-8")
     return path
 
 

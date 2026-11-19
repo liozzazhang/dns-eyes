@@ -24,14 +24,14 @@ Open <http://localhost:8080> and log in as `admin` / `dns-eyes-admin` (change
 the password after the first login). No configuration is needed to start: on
 first start dns-eyes creates `./data/` (or `$DNS_EYES_DATA_DIR`) with the
 database, generated encryption and session keys, a default check template and
-editable `verify.yaml` and `ssh_profiles.yaml`.
+editable `datacenters.yaml` and `ssh.yaml`.
 
 Then, all from the portal:
 
 1. **Admin → Secrets**: add SSH passwords or keys for probes and Infoblox
    members (stored encrypted).
 2. **Probes**: register probe hosts (any Linux box with `dig`).
-3. **Admin → Config**: list your data centers under `dcs:` in `verify.yaml`
+3. **Admin → Config**: list your data centers under `dcs:` in `datacenters.yaml`
    (anycast VIPs, Infoblox instances, check template; the file has an example),
    then import them under **Admin → DC Sites → Add DC**. After that, edit them
    in the portal.
@@ -78,13 +78,19 @@ Everything is optional and editable under **Admin → Config**:
 
 | File (in the data directory) | Holds | Reference |
 |------|-------|-----------|
-| `dns-eyes.yaml` | portal port and TLS, login and SSO, Infoblox WAPI and Grid Master | [`dns-eyes.example.yaml`](dns-eyes.example.yaml) |
-| `verify.yaml` | run defaults and the default check template | [`config/verify.example.yaml`](config/verify.example.yaml) |
-| `ssh_profiles.yaml` | SSH users, bastions and secret names for probes and Infoblox | [`config/ssh_profiles.example.yaml`](config/ssh_profiles.example.yaml) |
+| `dns-eyes.yaml` | server settings: port and TLS, login and SSO, Infoblox WAPI | [`dns-eyes.example.yaml`](dns-eyes.example.yaml) |
+| `datacenters.yaml` | data centers to import and the default check template | [`config/datacenters.example.yaml`](config/datacenters.example.yaml) |
+| `ssh.yaml` | how to log in to probes, Infoblox members and the Grid Master | [`config/ssh.example.yaml`](config/ssh.example.yaml) |
 
 The Infoblox section of `dns-eyes.yaml` applies on save; other sections apply
-after a restart. Credentials never go into these files: they reference
-**Admin → Secrets** entries by name (`password_secret_ref`).
+after a restart. `datacenters.yaml` is only an import source: once a DC is
+imported, edit it under **Admin → DC Sites**. `ssh.yaml` is read on every run.
+Credentials never go into these files: they reference **Admin → Secrets**
+entries by name (`password_secret_ref`).
+
+Data directories from older versions with `verify.yaml` and
+`ssh_profiles.yaml` keep working; those files are used when the new names are
+absent.
 
 Instance lists can also come from per-DC `compute.yaml` files, either a local
 `dc_root` or a GitHub repository mirrored by the portal (**Admin → DC Sites →

@@ -460,10 +460,10 @@ def run_verify_matrix_for_dc(
     probe_store: Any | None = None,
     secret_resolver: Callable[[str], str | None] | None = None,
 ) -> tuple[int, dict[str, Any], list[Any] | None]:
-    """Load ``verify.yaml``, optionally preflight, then run one DC.
+    """Load ``datacenters.yaml``, optionally preflight, then run one DC.
 
     ``dc_plan_override`` allows callers (e.g. the scheduler) to supply a
-    ``DCPlan`` built from the DB instead of the one parsed from verify.yaml.
+    ``DCPlan`` built from the DB instead of the one parsed from datacenters.yaml.
     When provided it replaces the YAML-derived plan for the requested DC so
     the DB is the single source of truth for roles / options / anycast.
     """
@@ -492,7 +492,7 @@ def run_verify_matrix_for_dc(
     dc_l = dc.lower()
 
     # Inject the DB-resolved plan when supplied — this is the fix for the
-    # single-source-of-truth problem: the DB (not verify.yaml) is canonical.
+    # single-source-of-truth problem: the DB (not datacenters.yaml) is canonical.
     if dc_plan_override is not None:
         vcfg.dcs[dc_l] = dc_plan_override
 
@@ -554,7 +554,7 @@ def run_verify_matrix_for_dc(
                 {
                     "status": "failure",
                     "error": f"no Infoblox mgmt preflight target for instance {instance_name_filter!r} "
-                    f"(check verify.yaml / compute for DC {dc_l!r})",
+                    f"(check datacenters.yaml / compute for DC {dc_l!r})",
                 },
                 rows,
             )

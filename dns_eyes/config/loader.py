@@ -2,9 +2,9 @@
 
 Every setting has a default, so ``dns-eyes serve`` starts with no files at all.
 Runtime state lives in one data directory (``$DNS_EYES_DATA_DIR``, default
-``./data``): the SQLite database, the generated keys, ``verify.yaml`` and
-``ssh_profiles.yaml``. The last two, and ``dns-eyes.yaml`` itself, are edited
-from the portal (Admin → Config).
+``./data``): the SQLite database, the generated keys, ``datacenters.yaml`` and
+``ssh.yaml``. The last two, and ``dns-eyes.yaml`` itself, are edited from the
+portal (Admin → Config).
 
 ``dns-eyes.yaml`` is optional. It is looked up via ``--config``,
 ``$DNS_EYES_CONFIG``, the working directory, then the data directory. See ``dns-eyes.example.yaml`` for the keys worth changing.
@@ -25,14 +25,20 @@ def data_dir() -> Path:
     return Path(os.environ.get("DNS_EYES_DATA_DIR", "").strip() or "data")
 
 
+def _data_file(name: str, legacy: str) -> Path:
+    """``<data_dir>/<name>``, or the file's pre-rename name when only that exists."""
+    current, old = data_dir() / name, data_dir() / legacy
+    return old if old.is_file() and not current.exists() else current
+
+
 # ── Sub-models ────────────────────────────────────────────────────────
 
 
 class VerificationPaths(BaseModel):
-    """Pointers to verify.yaml / ssh_profiles.yaml."""
+    """Pointers to datacenters.yaml (``config``) and ssh.yaml (``ssh_profiles``)."""
 
-    config: Path = Field(default_factory=lambda: data_dir() / "verify.yaml")
-    ssh_profiles: Path = Field(default_factory=lambda: data_dir() / "ssh_profiles.yaml")
+    config: Path = Field(default_factory=lambda: _data_file("datacenters.yaml", "verify.yaml"))
+    ssh_profiles: Path = Field(default_factory=lambda: _data_file("ssh.yaml", "ssh_profiles.yaml"))
 
 
 class SQLiteConfig(BaseModel):
@@ -195,6 +201,9 @@ class InfobloxScopeConfig(BaseModel):
 
 class InfobloxGmSshConfig(BaseModel):
     """Grid Master SSH settings for CLI-only data (e.g. ``show license csv``).
+
+    Configured as ``grid_master`` in ssh.yaml; ``infoblox.gm_ssh`` here is
+    the older location and is used only when ssh.yaml has no host.
 
     WAPI doesn't expose per-member static licenses; we SSH to the GM to
     collect them.  Password resolution order is:

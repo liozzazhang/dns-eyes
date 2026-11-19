@@ -12,8 +12,8 @@ def test_default_config(monkeypatch):
     cfg = DnsEyesConfig()
     assert cfg.store.backend == "sqlite"
     assert cfg.store.sqlite.path == Path("data/dns_eyes.db")
-    assert cfg.verification.config == Path("data/verify.yaml")
-    assert cfg.verification.ssh_profiles == Path("data/ssh_profiles.yaml")
+    assert cfg.verification.config == Path("data/datacenters.yaml")
+    assert cfg.verification.ssh_profiles == Path("data/ssh.yaml")
     assert cfg.portal.scheduler.enabled is True
     assert cfg.dc_root is None
 
@@ -22,7 +22,7 @@ def test_data_dir_env_moves_every_default(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("DNS_EYES_DATA_DIR", str(tmp_path))
     cfg = load_config(auto_discover=False)
     assert cfg.store.sqlite.path == tmp_path / "dns_eyes.db"
-    assert cfg.verification.config == tmp_path / "verify.yaml"
+    assert cfg.verification.config == tmp_path / "datacenters.yaml"
     assert cfg.report.output_dir == tmp_path / "reports"
     assert cfg.source_path == tmp_path / "dns-eyes.yaml"
 

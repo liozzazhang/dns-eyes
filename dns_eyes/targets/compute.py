@@ -53,7 +53,7 @@ def load_compute(repo_root: Path, dc: str) -> dict[str, Any]:
 def load_compute_for_verify(repo_root: Path, dc: str) -> dict[str, Any]:
     """Like ``load_compute`` but returns ``{\"instances\": []}`` if ``dc/.../compute.yaml`` is missing.
 
-    Lab DCs can rely entirely on ``verify.yaml`` ``instance_overrides`` without a compute file.
+    Lab DCs can rely entirely on ``datacenters.yaml`` ``instance_overrides`` without a compute file.
     """
     path = repo_root / "dc" / dc.lower() / "compute.yaml"
     if not path.is_file():
@@ -80,7 +80,7 @@ def list_instances_union_verify(
     dc: str,
     verify_config_path: Path | None,
 ) -> list[dict[str, Any]]:
-    """All instances for ``dc`` after merging ``verify.yaml`` role ``instance_overrides`` (same as cli_verify)."""
+    """All instances for ``dc`` after merging ``datacenters.yaml`` role ``instance_overrides`` (same as cli_verify)."""
     data = load_compute_for_verify(repo_root, dc)
     if not verify_config_path or not verify_config_path.is_file():
         return list(data.get("instances") or [])
@@ -103,13 +103,13 @@ def find_instance_for_cli(
     instance_name: str,
     verify_config_path: Path | None,
 ) -> dict[str, Any]:
-    """Resolve ``instance_name`` using ``compute.yaml`` + ``verify.yaml`` overrides (lab instances)."""
+    """Resolve ``instance_name`` using ``compute.yaml`` + ``datacenters.yaml`` overrides (lab instances)."""
     want = instance_name.strip().upper()
     for inst in list_instances_union_verify(repo_root, dc, verify_config_path):
         if str(inst.get("instance_name", "")).upper() == want:
             return inst
     raise KeyError(
-        f"Instance {instance_name!r} not found in compute.yaml or verify.yaml instance_overrides for dc={dc!r}"
+        f"Instance {instance_name!r} not found in compute.yaml or datacenters.yaml instance_overrides for dc={dc!r}"
     )
 
 
@@ -215,11 +215,11 @@ def list_instances_for_role(
     role: str,
     overrides: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Instances for ``role``: ``dc/<dc>/compute.yaml`` merged with optional ``instance_overrides`` from verify.yaml.
+    """Instances for ``role``: ``dc/<dc>/compute.yaml`` merged with optional ``instance_overrides`` from datacenters.yaml.
 
     Matching rule: ``instance_name`` (case-insensitive). Existing compute rows are updated; unknown names are
     appended (lab-only boxes). Per-instance ``anycast`` / ``anycast_ipv4`` in an override updates
-    ``allowed_address_pairs`` for dig; role-level ``anycast`` in verify.yaml still wins in the runner when set.
+    ``allowed_address_pairs`` for dig; role-level ``anycast`` in datacenters.yaml still wins in the runner when set.
     """
     base = list_instances_by_role(data, role)
     if not overrides:
@@ -276,7 +276,7 @@ def resolve_anycast_list_for_role(
 ) -> list[str]:
     """All anycast addresses for ``dig @…`` (IPv4 and IPv6).
 
-    Explicit ``anycast`` / ``anycast_ipv4`` in verify.yaml lists every address in order.
+    Explicit ``anycast`` / ``anycast_ipv4`` in datacenters.yaml lists every address in order.
     When unset, collect **all** unique ``allowed_address_pairs`` from instances for this **role** (NS vs ENS
     already implied by *instances*).
     """

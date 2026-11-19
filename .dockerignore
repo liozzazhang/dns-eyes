@@ -38,6 +38,8 @@ htmlcov/
 # Credentials — must never reach an image layer.
 config/.secret/
 config/ssh_profiles.yaml
+config/ssh.yaml
+config/datacenters.yaml
 deploy/secrets/
 
 # Local databases (created at runtime).

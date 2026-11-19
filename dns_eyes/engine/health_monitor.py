@@ -181,7 +181,7 @@ class HealthMonitor:
         self._secret_box = secret_box
         self._probe_ssh_profile: Any | None = None
         self._infoblox_bundle: Any | None = None
-        # ``mtime_ns`` of ssh_profiles.yaml at load time.  Used to detect
+        # ``mtime_ns`` of ssh.yaml at load time.  Used to detect
         # on-disk edits so the cached profile auto-refreshes without a
         # service restart.  Operators routinely tweak passwords / hosts
         # there, and stale caches cause obscure auth failures (sshpass
@@ -390,7 +390,7 @@ class HealthMonitor:
         return result
 
     def _get_probe_ssh_profile(self):
-        """Lazy-load the ProbeSSHProfile from ssh_profiles.yaml.
+        """Lazy-load the ProbeSSHProfile from ssh.yaml.
 
         The profile is cached, but the cache auto-invalidates when the
         underlying yaml file's mtime changes.  This lets operators edit
@@ -421,14 +421,14 @@ class HealthMonitor:
             logger.debug("Failed to (re)load ssh_profiles for health check", exc_info=True)
             return self._probe_ssh_profile
         if self._probe_ssh_profile is not None:
-            logger.info("ssh_profiles.yaml changed on disk — profile cache refreshed")
+            logger.info("ssh.yaml changed on disk — profile cache refreshed")
         self._probe_ssh_profile = probe_profile
         self._infoblox_bundle = ib_bundle
         self._probe_ssh_profile_mtime_ns = mtime_ns
         return probe_profile
 
     def list_yaml_secret_names(self) -> list[str]:
-        """Return secret names defined in ``ssh_profiles.yaml`` only."""
+        """Return secret names defined in ``ssh.yaml`` only."""
         profile = self._get_probe_ssh_profile()
         if not profile or not getattr(profile, "secrets", None):
             return []
@@ -475,8 +475,7 @@ class HealthMonitor:
         host = hostname or meta.get("hostname", "?")
         if not profile:
             logger.debug(
-                "probe %s: no SSH profile loaded — cannot resolve password "
-                "(check ssh_profiles.yaml exists and is parsable)",
+                "probe %s: no SSH profile loaded — cannot resolve password (check ssh.yaml exists and is parsable)",
                 host,
             )
             return None
@@ -558,7 +557,7 @@ class HealthMonitor:
             return None
 
     def _get_infoblox_ssh_profile(self, dc_name: str = ""):
-        """Lazy-load the InfobloxSSHProfile for *dc_name* from ssh_profiles.yaml.
+        """Lazy-load the InfobloxSSHProfile for *dc_name* from ssh.yaml.
 
         Always routes through :meth:`_get_probe_ssh_profile` so the same
         mtime-based hot-reload applies — without this, the infoblox
@@ -746,7 +745,7 @@ class HealthMonitor:
         * Any non-empty NIOS CLI output that does not contain an obvious auth
           error → **healthy**.
         * No output or SSH failure → **unhealthy**.
-        * Profile not found in ssh_profiles.yaml → **no_profile**.
+        * Profile not found in ssh.yaml → **no_profile**.
 
         The login is the Grid's own admin account, so the same circuit
         breaker as the SSH path applies, and an authentication failure is
@@ -760,7 +759,7 @@ class HealthMonitor:
 
         ib_profile = self._get_infoblox_ssh_profile(probe.dc_name or "")
         if ib_profile is None:
-            reason = "infoblox SSH profile not found in ssh_profiles.yaml — add an [infoblox] section with credentials"
+            reason = "infoblox SSH profile not found in ssh.yaml — add an [infoblox] section with credentials"
             meta["health"] = "no_profile"
             meta["health_reason"] = reason
             meta["health_checked_at"] = now_str
@@ -1406,7 +1405,7 @@ class HealthMonitor:
         """Attempt a real SSH connection and run ``echo ok``.
 
         Returns ``("healthy", "")`` on success or ``("unhealthy", reason)``
-        on failure.  Uses the probe SSH profile from ``ssh_profiles.yaml``
+        on failure.  Uses the probe SSH profile from ``ssh.yaml``
         when available (supports ``sshpass`` for password-authenticated hosts).
 
         Parameters

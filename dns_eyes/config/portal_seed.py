@@ -1,11 +1,11 @@
-"""Auto-seed portal data from verify.yaml and ssh_profiles.yaml.
+"""Auto-seed portal data from datacenters.yaml and ssh.yaml.
 
 On portal startup (when ``portal.auto_seed`` is True), this module
 populates the store with:
 
-* **DCs** — from ``verify.yaml`` (delegates to :mod:`dns_eyes.config.dc_seed`)
-* **Probes** — from ``ssh_profiles.yaml`` ``probe.regions``
-* **Check definitions** — from ``verify.yaml`` role features
+* **DCs** — from ``datacenters.yaml`` (delegates to :mod:`dns_eyes.config.dc_seed`)
+* **Probes** — from ``ssh.yaml`` ``probe.regions``
+* **Check definitions** — from ``datacenters.yaml`` role features
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 
 def _resolve_dc_root(verify_yaml_path: Path, explicit: Path | None) -> Path | None:
-    """Resolve dc_root from explicit value, verify.yaml defaults, or dns-eyes.yaml."""
+    """Resolve dc_root from explicit value, datacenters.yaml defaults, or dns-eyes.yaml."""
     if explicit is not None:
         p = Path(explicit)
         if not p.is_absolute():
@@ -59,7 +59,7 @@ def seed_dcs(
     dc_root: Path | None = None,
     quiet: bool = False,
 ) -> int:
-    """Seed DCs from verify.yaml (delegates to dc_seed.ensure_all_dcs).
+    """Seed DCs from datacenters.yaml (delegates to dc_seed.ensure_all_dcs).
 
     Also backfills ``probes`` from ``defaults.probe_region`` for DCs
     seeded before that field was introduced.
@@ -79,7 +79,7 @@ def seed_probes(
     *,
     quiet: bool = False,
 ) -> int:
-    """Seed probe records from ``ssh_profiles.yaml`` ``probe.regions``.
+    """Seed probe records from ``ssh.yaml`` ``probe.regions``.
 
     Each host in each DC slot becomes a :class:`ProbeRecord`.
     Existing probes (matched by hostname) are skipped; only new entries are added.
@@ -204,7 +204,7 @@ def seed_infoblox_probes(
 ) -> int:
     """Seed Infoblox probe records from DC compute.yaml management IPs.
 
-    For each DC in ``verify.yaml``, reads ``<dc_root>/<dc>/compute.yaml`` and
+    For each DC in ``datacenters.yaml``, reads ``<dc_root>/<dc>/compute.yaml`` and
     creates a :class:`ProbeRecord` with ``probe_type="infoblox"`` for every
     instance management IP.  Skips hostnames that are already registered.
     """
@@ -266,7 +266,7 @@ def seed_check_defs(
     quiet: bool = False,
     backfill: bool = False,
 ) -> int:
-    """Seed check definitions from ``verify.yaml`` role features.
+    """Seed check definitions from ``datacenters.yaml`` role features.
 
     Extracts unique feature names from ``defaults.roles.*.features``
     and creates a :class:`CheckDefRecord` for each.
@@ -558,7 +558,7 @@ def seed_check_templates(
     *,
     quiet: bool = False,
 ) -> int:
-    """Seed the default check template from verify.yaml defaults.roles.
+    """Seed the default check template from datacenters.yaml defaults.roles.
 
     Only seeds when the store has zero check templates.
     """
@@ -605,7 +605,7 @@ def seed_check_templates(
 
         record = CheckTemplateRecord(
             name=str(tpl_name),
-            description=f"Auto-generated from verify.yaml templates.{tpl_name}",
+            description=f"Auto-generated from datacenters.yaml templates.{tpl_name}",
             roles=roles,
             settings=settings if tpl_name == "default" else {},
         )
@@ -647,7 +647,7 @@ def seed_all(
 
 
 def _smart_merge_dc(existing, fresh):
-    """Merge verify.yaml snapshot into existing DC, preserving explicit overrides."""
+    """Merge datacenters.yaml snapshot into existing DC, preserving explicit overrides."""
     fresh.dc_id = existing.dc_id
     fresh.created_at = existing.created_at
     fresh.enabled = existing.enabled
@@ -830,10 +830,10 @@ def reconcile_from_source(
     """Synchronize DB from config files, not just bootstrap missing rows.
 
     Single source of truth is file config. This function updates existing rows:
-    - Check templates: upsert from verify.yaml templates/default by template name.
-    - DCs: import from verify.yaml + compute.yaml; smart-merge if already present.
+    - Check templates: upsert from datacenters.yaml templates/default by template name.
+    - DCs: import from datacenters.yaml + compute.yaml; smart-merge if already present.
     - Probes: keep existing seed behavior (add new hosts, follow a renamed one).
-    - Check-defs: add a definition for each verify.yaml feature that has none,
+    - Check-defs: add a definition for each datacenters.yaml feature that has none,
       leave the rest as edited.
 
     *source*, when given, is the DC source snapshot compute.yaml is read from;
@@ -854,7 +854,7 @@ def reconcile_from_source(
         dc_root = source.dc_root
 
     if not verify_yaml_path.is_file():
-        raise FileNotFoundError(f"verify.yaml not found: {verify_yaml_path}")
+        raise FileNotFoundError(f"datacenters.yaml not found: {verify_yaml_path}")
 
     raw = load_verify_yaml(verify_yaml_path)
     defaults = raw.get("defaults", {})
@@ -911,14 +911,14 @@ def reconcile_from_source(
             if not dry_run:
                 existing.roles = roles
                 existing.settings = settings if tpl_name == "default" else {}
-                existing.description = f"Auto-generated from verify.yaml templates.{tpl_name}"
+                existing.description = f"Auto-generated from datacenters.yaml templates.{tpl_name}"
                 existing.updated_at = now
                 store.check_templates.save_template(existing)
         else:
             if not dry_run:
                 record = CheckTemplateRecord(
                     name=str(tpl_name),
-                    description=f"Auto-generated from verify.yaml templates.{tpl_name}",
+                    description=f"Auto-generated from datacenters.yaml templates.{tpl_name}",
                     roles=roles,
                     settings=settings if tpl_name == "default" else {},
                     updated_at=now,

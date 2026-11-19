@@ -25,7 +25,4 @@ infoblox:                          # Grid pages (read-only inventory)
     base_url: ""                   # e.g. https://gm.example.com/wapi
     verify_tls: true
     # secrets: INFOBLOX_WAPI_USERNAME, INFOBLOX_WAPI_PASSWORD
-  gm_ssh:                          # per-member licenses, read over SSH from the Grid Master
-    host: ""
-    user: admin
-    # secret: INFOBLOX_GM_SSH_PASSWORD
+  # Grid Master SSH (per-member licenses) is configured in ssh.yaml.

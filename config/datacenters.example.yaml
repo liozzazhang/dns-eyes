@@ -1,14 +1,15 @@
-# verify.yaml — reference. dns-eyes creates a minimal copy in its data
+# datacenters.yaml — reference. dns-eyes creates a minimal copy in its data
 # directory on first start; edit it in the portal under Admin → Config.
 #
-# Day to day, DCs, roles, anycast VIPs and checks are managed in the portal
-# (Admin → DC Sites, Check Policy) and stored in the database. This file holds
-# run defaults, and DCs listed under "dcs" are imported on first start and by
-# Admin → Config → Reseed.
+# This file is an import source. DCs listed under "dcs" and the check
+# templates are imported on first start, by Admin → DC Sites → Add DC and by
+# Admin → Config → Reseed. Day to day, DCs, roles, anycast VIPs and checks are
+# edited in the portal (Admin → DC Sites, Check Policy) and stored in the
+# database.
 #
 # ── probe_region: which probes test a DC ─────────────────────────────────────
 #   all            every probe
-#   nam            every probe in that region (see ssh_profiles.yaml / Probes page)
+#   nam            every probe in that region (see the Probes page)
 #   dfw14          probes under that DC key in any region
 #   yul,dfw        probes whose DC key starts with one of the prefixes
 #   [nam, eu]      union of the entries

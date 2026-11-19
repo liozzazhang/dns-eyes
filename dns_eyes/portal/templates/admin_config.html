@@ -13,6 +13,8 @@
   .cfg-tab:hover { color: var(--text); }
   .cfg-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
   .cfg-file-path { font-size: 0.78rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; margin-bottom: 8px; }
+  .cfg-tab-file { display: block; font-size: 0.68rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; font-weight: 400; }
+  .cfg-file-desc { font-size: 0.82rem; color: var(--text-dim); margin: 0 0 10px; }
   .cfg-editor {
     width: 100%; min-height: 500px; padding: 14px 16px;
     background: #0d1117; color: #c9d1d9; border: 1px solid var(--border);
@@ -119,7 +121,10 @@
       <div class="cfg-tabs">
         <template x-for="(f, idx) in files" :key="f.name">
           <button class="cfg-tab" :class="activeTab === idx ? 'active' : ''"
-            @click="activeTab = idx; dbExport.loaded = false" x-text="f.name"></button>
+            @click="activeTab = idx; dbExport.loaded = false">
+            <span x-text="f.title || f.name"></span>
+            <span class="cfg-tab-file" x-show="f.title" x-text="f.name"></span>
+          </button>
         </template>
         <button class="cfg-tab" :class="activeTab === 'dbexport' ? 'active' : ''"
           @click="activeTab = 'dbexport'; loadDbExport()">DB → Files</button>
@@ -128,6 +133,7 @@
       <!-- Active file editor -->
       <template x-for="(f, idx) in files" :key="f.name">
         <div x-show="activeTab === idx">
+          <p class="cfg-file-desc" x-show="f.description" x-text="f.description"></p>
           <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;">
             <div class="cfg-file-path" style="flex:1; margin-bottom:0;">
               <span x-text="f.path"></span>
@@ -173,8 +179,8 @@
           <h4>Check Templates</h4>
           <div class="dbx-hint">
             All check templates currently stored in the portal DB, exported as YAML.
-            Copy sections you need into <code>verify.yaml</code>, or use
-            <em>Write to verify.yaml</em> to merge automatically.
+            Copy sections you need into <code>datacenters.yaml</code>, or use
+            <em>Write to datacenters.yaml</em> to merge automatically.
           </div>
           <template x-if="dbExport.loadingExport">
             <div style="color:var(--text-dim); font-size:0.82rem; padding:10px 0;">Loading…</div>
@@ -203,7 +209,7 @@
                 <button class="btn" @click="dbExportDownload()">⬇ Download YAML</button>
                 <button class="btn" @click="dbExportCopy()">⧉ Copy to Clipboard</button>
                 <button class="btn btn-primary" :disabled="saving" @click="dbExportWriteToFile()">
-                  <span x-text="saving ? 'Writing…' : '↩ Merge into verify.yaml'"></span>
+                  <span x-text="saving ? 'Writing…' : '↩ Merge into datacenters.yaml'"></span>
                 </button>
                 <button class="btn" @click="loadDbExport()">↺ Refresh</button>
               </div>
@@ -459,14 +465,14 @@ function configEditor() {
         Portal.toast("Nothing to write", "warning");
         return;
       }
-      // Find the verify.yaml file object
-      const vf = this.files.find(f => f.name === "verify.yaml");
+      // Find the datacenters.yaml file object
+      const vf = this.files.find(f => f.name === "datacenters.yaml");
       if (!vf) {
-        Portal.toast("verify.yaml not found in config files", "error");
+        Portal.toast("datacenters.yaml not found in config files", "error");
         return;
       }
 
-      // Merge: read current verify.yaml, inject/replace the `templates:` block.
+      // Merge: read current datacenters.yaml, inject/replace the `templates:` block.
       let baseContent = vf.content || '';
       const exportBlock = dbx.content;
 
@@ -489,9 +495,9 @@ function configEditor() {
         const panel = document.createElement("div");
         panel.style.cssText = "width:min(640px,95vw);background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:24px;";
         panel.innerHTML = `
-          <h3 style="margin:0 0 10px;">Merge templates into verify.yaml?</h3>
+          <h3 style="margin:0 0 10px;">Merge templates into datacenters.yaml?</h3>
           <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:16px;">
-            This will add or replace the <code>templates:</code> block in <strong>verify.yaml</strong>
+            This will add or replace the <code>templates:</code> block in <strong>datacenters.yaml</strong>
             with the ${dbx.count} template(s) from the DB export.
             The rest of the file is preserved.
           </p>
@@ -512,7 +518,7 @@ function configEditor() {
 
       this.saving = true;
       dbx._writeStatus = '';
-      const resp = await Portal.apiFetch("/api/config/" + encodeURIComponent("verify.yaml"), {
+      const resp = await Portal.apiFetch("/api/config/" + encodeURIComponent("datacenters.yaml"), {
         method: "PUT",
         body: JSON.stringify({ content: newContent }),
       });
@@ -522,10 +528,10 @@ function configEditor() {
         vf.content = newContent;
         vf._dirty = false;
         vf.exists = true;
-        this._originals["verify.yaml"] = newContent;
+        this._originals["datacenters.yaml"] = newContent;
         dbx._writeOk = true;
-        dbx._writeStatus = `✓ Merged ${dbx.count} template(s) into verify.yaml`;
-        Portal.toast("Templates merged into verify.yaml", "success");
+        dbx._writeStatus = `✓ Merged ${dbx.count} template(s) into datacenters.yaml`;
+        Portal.toast("Templates merged into datacenters.yaml", "success");
         await this.runReconcile();
       } else {
         const err = await resp.json().catch(() => ({}));

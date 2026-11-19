@@ -229,14 +229,14 @@
       <!-- Probes, and where the policy comes from -->
       <div class="card" style="margin-bottom:20px;">
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-          <span>Probes <span style="font-weight:400; font-size:0.78rem; color:var(--text-muted);">· source: verify.yaml + compute.yaml</span></span>
+          <span>Probes <span style="font-weight:400; font-size:0.78rem; color:var(--text-muted);">· source: datacenters.yaml + compute.yaml</span></span>
           <div style="display:flex; gap:6px;">
             <button class="btn btn-sm" :disabled="importing" @click="importDc(false)" style="font-size:0.78rem;"
-              title="Refresh non-overridden roles &amp; instances from verify.yaml + compute.yaml">
+              title="Refresh non-overridden roles &amp; instances from datacenters.yaml + compute.yaml">
               <span x-text="importing ? 'Importing…' : '&#8635; Refresh'"></span>
             </button>
             <button class="btn btn-sm" :disabled="importing" @click="importDc(true)" style="font-size:0.78rem; color:var(--warn);"
-              title="Full overwrite: rebuild this DC from verify.yaml + compute.yaml, dropping overrides and site data">
+              title="Full overwrite: rebuild this DC from datacenters.yaml + compute.yaml, dropping overrides and site data">
               &#9888; Full Overwrite
             </button>
           </div>
@@ -590,7 +590,7 @@ function adminDcDetail(dcName) {
     async importDc(overwrite = false) {
       if (overwrite) {
         const ok = await Portal.confirmDialog(
-          'Full overwrite rebuilds this DC from verify.yaml + compute.yaml. It replaces <strong>ALL</strong> roles and instances and clears every manual override. ' +
+          'Full overwrite rebuilds this DC from datacenters.yaml + compute.yaml. It replaces <strong>ALL</strong> roles and instances and clears every manual override. ' +
           'It also resets the DC&rsquo;s site data on DC Sites: region and map position go back to the IATA defaults, the map label is dropped, and a <strong>disabled DC is enabled again</strong>.',
           { title: 'Full Overwrite', confirmText: 'Overwrite', confirmClass: 'btn-danger' }
         );

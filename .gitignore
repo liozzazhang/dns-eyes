@@ -2,6 +2,8 @@
 data/
 # Local SSH profiles and their key/password files — never commit.
 config/ssh_profiles.yaml
+config/ssh.yaml
+config/datacenters.yaml
 config/.secret/
 .idea/
 

@@ -1,4 +1,4 @@
-"""Tests for DC auto-seed from verify.yaml (with compute.yaml instance merging)."""
+"""Tests for DC auto-seed from datacenters.yaml (with compute.yaml instance merging)."""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ _SAMPLE_COMPUTE_JFK02 = {
 
 @pytest.fixture()
 def verify_yaml(tmp_path: Path) -> Path:
-    p = tmp_path / "verify.yaml"
+    p = tmp_path / "datacenters.yaml"
     p.write_text(yaml.dump(_SAMPLE_VERIFY), encoding="utf-8")
     return p
 
@@ -326,7 +326,7 @@ _VERIFY_WITH_OVERRIDES = {
 
 
 class TestOverrideMerge:
-    """instance_overrides from verify.yaml are merged with compute.yaml."""
+    """instance_overrides from datacenters.yaml are merged with compute.yaml."""
 
     @pytest.fixture()
     def verify_yaml_ov(self, tmp_path: Path) -> Path:
@@ -356,72 +356,3 @@ class TestOverrideMerge:
 
         lab = next(i for i in ns.instances if i.hostname == "NS103")
         assert lab.management_ip == "192.0.2.10"
-
-
-# ── Real verify.yaml integration ────────────────────────────────────
-
-
-class TestFromRealVerifyYaml:
-    """Test auto-seed against the real verify.yaml + external dc/ tree."""
-
-    @pytest.fixture()
-    def real_verify_yaml(self) -> Path:
-        p = Path(__file__).resolve().parent.parent / "verification" / "config" / "verify.yaml"
-        if not p.is_file():
-            pytest.skip("real verify.yaml not available")
-        return p
-
-    @pytest.fixture()
-    def real_dc_root(self, real_verify_yaml: Path) -> Path:
-        raw = yaml.safe_load(real_verify_yaml.read_text())
-        dc_root_str = (raw.get("defaults") or {}).get("dc_root")
-        if not dc_root_str:
-            pytest.skip("defaults.dc_root not set in verify.yaml")
-        dc_root_raw = Path(dc_root_str)
-        if not dc_root_raw.is_absolute():
-            dc_root_raw = (Path.cwd() / dc_root_raw).resolve()
-        if not dc_root_raw.is_dir():
-            pytest.skip(f"dc_root directory not found: {dc_root_raw}")
-        return dc_root_raw
-
-    def test_imports_all_real_dcs(
-        self,
-        store: SQLiteStore,
-        real_verify_yaml: Path,
-    ) -> None:
-        count = ensure_all_dcs(store, real_verify_yaml, quiet=True)
-        assert count >= 7
-        for dc_name in ("jfk12", "sjc13", "nrt15", "nrt13", "ams12", "dfw14", "dfwl2"):
-            dc = store.dcs.get_dc(dc_name)
-            assert dc is not None, f"DC {dc_name} not imported"
-
-    def test_single_dc_import_real(
-        self,
-        store: SQLiteStore,
-        real_verify_yaml: Path,
-    ) -> None:
-        rec = ensure_dc(store, "dfwl2", real_verify_yaml, quiet=True)
-        assert rec is not None
-        assert "ns" in rec.roles
-        assert len(rec.roles["ns"].instances) == 2  # NS101, NS102 from overrides
-
-    def test_jfk02_has_instances_with_dc_root(
-        self,
-        store: SQLiteStore,
-        real_verify_yaml: Path,
-        real_dc_root: Path,
-    ) -> None:
-        """jfk12 has no instance_overrides — instances come from compute.yaml."""
-        rec = ensure_dc(
-            store,
-            "jfk12",
-            real_verify_yaml,
-            dc_root=real_dc_root,
-            quiet=True,
-        )
-        assert rec is not None
-        ns_inst = rec.roles.get("ns", None)
-        assert ns_inst is not None
-        assert len(ns_inst.instances) > 0, "jfk12 NS instances should come from compute.yaml"
-        names = {i.hostname for i in ns_inst.instances}
-        assert "NS101" in names

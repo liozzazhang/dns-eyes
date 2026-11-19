@@ -655,12 +655,12 @@ def _portal(
     scheduler: bool = False,
     infoblox: dict | None = None,
 ):
-    verify = tmp_path / "verify.yaml"
-    # Like production: verify.yaml names a checkout this host does not have.
+    verify = tmp_path / "datacenters.yaml"
+    # Like production: datacenters.yaml names a checkout this host does not have.
     verify.write_text(VERIFY_YAML.format(missing=tmp_path / "no-checkout" / "dc"), encoding="utf-8")
     cfg = DnsEyesConfig.model_validate(
         {
-            "verification": {"config": str(verify), "ssh_profiles": str(tmp_path / "ssh_profiles.yaml")},
+            "verification": {"config": str(verify), "ssh_profiles": str(tmp_path / "ssh.yaml")},
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "portal.db")}},
             "portal": {
                 "auto_seed": auto_seed,
@@ -968,7 +968,7 @@ def test_removing_the_source_goes_back_to_the_local_checkout(tmp_path):
     assert refreshed["source"]["kind"] == "local" and refreshed["instances"] == 0
     assert refreshed["warnings"] == [
         "No DC source is configured and the local dc_root was not found, "
-        "so instances come only from verify.yaml instance_overrides"
+        "so instances come only from datacenters.yaml instance_overrides"
     ]
     assert sync.status_code == 409
     assert fake.calls == []
@@ -978,7 +978,7 @@ def test_removing_the_source_goes_back_to_the_local_checkout(tmp_path):
 
 
 def test_the_portal_scheduler_and_the_startup_seed_read_the_snapshot(tmp_path):
-    (tmp_path / "ssh_profiles.yaml").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "ssh.yaml").write_text("{}\n", encoding="utf-8")
     with _portal(tmp_path, scheduler=True) as (client, _store, fake):
         client.put("/api/dc-source", headers=_as(client, "admin@test.com"), json=SOURCE)
         run_root = client.app.state.verify_scheduler._dc_root_provider()
@@ -1010,8 +1010,8 @@ def test_every_verify_run_asks_for_the_dc_root_and_an_unavailable_source_fails_t
         def scheduler(provider):
             return VerifyScheduler(
                 store,
-                verify_config_path=tmp_path / "verify.yaml",
-                ssh_profiles_path=tmp_path / "ssh_profiles.yaml",
+                verify_config_path=tmp_path / "datacenters.yaml",
+                ssh_profiles_path=tmp_path / "ssh.yaml",
                 scheduler_cfg=SchedulerConfig(),
                 dc_root_override=tmp_path / "local" / "dc",
                 dc_root_provider=provider,

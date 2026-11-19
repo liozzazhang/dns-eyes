@@ -92,7 +92,7 @@ def resolve_report_directory(
     configured: Path | str | None,
     repo_root: Path,
 ) -> Path | None:
-    """Turn ``verify.yaml`` ``output.directory`` into an absolute path.
+    """Turn ``datacenters.yaml`` ``output.directory`` into an absolute path.
 
     Relative paths are resolved against **repository root** (parent of ``dc/``), not the shell CWD,
     so ``./docs/src`` is stable regardless of where you run the CLI from.

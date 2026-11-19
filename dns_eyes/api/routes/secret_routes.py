@@ -11,7 +11,7 @@ Secrets are persisted as AES-GCM ciphertext via
 When the master key is not configured the entire router responds 503 to
 write operations (``POST``/``PATCH``/``DELETE``) so we fail closed; ``GET``
 endpoints continue to work and surface ``source: "yaml"`` entries from
-``ssh_profiles.yaml`` as a read-only fallback.
+``ssh.yaml`` as a read-only fallback.
 """
 
 from __future__ import annotations

@@ -14,7 +14,7 @@ from dns_eyes.targets.profiles import ProbeSSHProfile
 
 
 def _parse_anycast_list(v: Any) -> list[str] | None:
-    """Single string or list of IPv4/IPv6 strings for ``dig @...`` (see verify.example.yaml)."""
+    """Single string or list of IPv4/IPv6 strings for ``dig @...`` (see datacenters.example.yaml)."""
     if v is None:
         return None
     if isinstance(v, list):

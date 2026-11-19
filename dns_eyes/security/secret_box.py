@@ -10,7 +10,7 @@ Master key resolution (highest priority first):
    (systemd ``LoadCredential=``, container/orchestrator secret injection).
 2. File at the path passed to :func:`load_secret_box` (callers normally
    resolve this from the active config — by default the dns-eyes app uses
-   ``<config_dir>/.secret/secrets.key`` next to ``ssh_profiles.yaml``).
+   ``<config_dir>/.secret/secrets.key`` next to ``ssh.yaml``).
    The file mode **must** be ``0600`` (or ``0400``) and owned by the process
    user; anything looser fails fast (fail-closed).
 
@@ -193,7 +193,7 @@ def default_key_file_for_config_dir(config_dir: Path) -> Path:
     """Return the canonical key-file path for *config_dir*.
 
     The dns-eyes convention is to keep the master key alongside
-    ``ssh_profiles.yaml`` under a hidden ``.secret/`` subdirectory so it lives
+    ``ssh.yaml`` under a hidden ``.secret/`` subdirectory so it lives
     with — but never gets committed alongside — the rest of the config.
     """
     return Path(config_dir) / ".secret" / _KEY_FILENAME
@@ -208,7 +208,7 @@ def load_secret_box(*, key_file: Path | None = None) -> SecretBox:
         Filesystem path to read the master key from when ``$DNS_EYES_SECRETS_KEY``
         is not set.  Callers should pass an explicit path (typically derived
         via :func:`default_key_file_for_config_dir` so the location follows
-        the active ``ssh_profiles.yaml``).  If omitted, we only consider the
+        the active ``ssh.yaml``).  If omitted, we only consider the
         environment variable.
 
     Raises :class:`SecretBoxUnavailable` when no source is configured — the

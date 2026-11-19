@@ -171,7 +171,7 @@
             <label class="form-label">Region</label>
             <input class="form-input" x-model="form.region" placeholder="ema">
             <small style="color:var(--text-muted);font-size:0.8em;">
-              Region key matching <code>ssh_profiles.yaml → probe.regions</code> (e.g. <code>nam</code>, <code>ema</code>, <code>apac</code>).
+              Region key matching <code>ssh.yaml → probe.regions</code> (e.g. <code>nam</code>, <code>ema</code>, <code>apac</code>).
             </small>
           </div>
           <!-- SSH user override (stored in config.user) -->
@@ -180,7 +180,7 @@
               <label class="form-label">SSH User <small style="color:var(--text-muted);font-weight:400;">(optional override)</small></label>
               <input class="form-input" x-model="form.user" placeholder="liozzazhang">
               <small style="color:var(--text-muted);font-size:0.8em;">
-                Overrides the default user in <code>ssh_profiles.yaml</code>. Leave blank to use the yaml default.
+                Overrides the default user in <code>ssh.yaml</code>. Leave blank to use the yaml default.
               </small>
             </div>
           </template>
@@ -234,7 +234,7 @@
                 </template>
               </select>
               <small style="color:var(--text-muted);font-size:0.8em;">
-                References a named secret defined in <code>ssh_profiles.yaml</code> under
+                References a named secret defined in <code>ssh.yaml</code> under
                 <code>secrets:</code>. Only the name is stored in the database; the actual
                 password is resolved at runtime via env / inline / file.
               </small>
@@ -307,14 +307,14 @@
             <div class="card-body" style="font-size:0.88rem;line-height:1.5;color:var(--text-muted);">
               <template x-if="importType === 'ssh'">
                 <div>
-                  <div><strong>Source:</strong> <code>ssh_profiles.yaml</code> -> <code>probe.regions</code></div>
+                  <div><strong>Source:</strong> <code>ssh.yaml</code> -> <code>probe.regions</code></div>
                   <div><strong>Logic:</strong> 按 region/dc/host 列表导入，生成 <code>probe_type=ssh</code> 记录。</div>
                   <div><strong>Note:</strong> 已存在同 hostname 的 probe 会跳过，只导入 yaml 中新增的条目。</div>
                 </div>
               </template>
               <template x-if="importType === 'infoblox'">
                 <div>
-                  <div><strong>Source:</strong> <code>verify.yaml dcs</code> + <code>dc/&lt;dc&gt;/compute.yaml</code></div>
+                  <div><strong>Source:</strong> <code>datacenters.yaml dcs</code> + <code>dc/&lt;dc&gt;/compute.yaml</code></div>
                   <div><strong>Logic:</strong> 读取 instances 的 management IP，生成 <code>probe_type=infoblox</code> 记录。</div>
                   <div><strong>Note:</strong> 已存在同 hostname 的 probe 会跳过。</div>
                 </div>

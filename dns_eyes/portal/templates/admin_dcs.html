@@ -107,7 +107,7 @@
               x-text="source.check && source.check.error ? source.check.error : ''"></span>
           </div>
           <div class="dc-source-line dc-source-warn" x-show="source.not_in_verify.length">
-            <span class="dc-source-k">Not in verify.yaml</span>
+            <span class="dc-source-k">Not in datacenters.yaml</span>
             <span x-text="source.not_in_verify.join(', ')"></span>
           </div>
           <div class="dc-source-line dc-source-warn" x-show="sourceProblems().length">
@@ -196,7 +196,7 @@
               <td class="dc-actions-cell">
                 <div class="dc-actions">
                   <button class="btn btn-sm" :disabled="refreshing === dc.dc_name" @click="refreshDc(dc.dc_name)"
-                    title="Re-read this DC from verify.yaml + compute.yaml (syncing the source first, when one is set up). Keeps its site data, enabled state and check-policy overrides."
+                    title="Re-read this DC from datacenters.yaml + compute.yaml (syncing the source first, when one is set up). Keeps its site data, enabled state and check-policy overrides."
                     x-text="refreshing === dc.dc_name ? 'Refreshing…' : 'Refresh'"></button>
                   <button class="btn btn-sm" @click="toggleDc(dc.dc_name, !dc.enabled)" x-text="dc.enabled ? 'Disable' : 'Enable'"></button>
                   <button class="btn btn-sm btn-danger" @click="deleteDc(dc.dc_name)">Delete</button>
@@ -215,7 +215,7 @@
       @click.self="addDcOpen = false">
       <div class="card" style="width:520px; max-height:80vh; overflow-y:auto;">
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-          <span>Add DC from verify.yaml</span>
+          <span>Add DC from datacenters.yaml</span>
           <button class="btn btn-sm" @click="addDcOpen = false">&times;</button>
         </div>
         <div class="card-body" style="padding:12px 20px;">
@@ -223,7 +223,7 @@
             <div class="empty-state"><div class="spinner" style="margin:0 auto;"></div></div>
           </template>
           <template x-if="availableDcs && availableDcs.length === 0">
-            <div style="color:var(--text-muted); font-size:0.85rem; text-align:center; padding:20px;">No DCs defined in verify.yaml.</div>
+            <div style="color:var(--text-muted); font-size:0.85rem; text-align:center; padding:20px;">No DCs defined in datacenters.yaml.</div>
           </template>
           <template x-if="availableDcs && availableDcs.length > 0">
             <table class="data-table" style="margin:0;">
@@ -562,7 +562,7 @@ function dcConfigPanel() {
       return {
         current: "Refreshed from the compute.yaml now in use",
         behind: "compute.yaml changed since this DC was refreshed; Refresh to pick it up",
-        missing: "The repository has no compute.yaml for this DC, so its instances come only from verify.yaml instance_overrides",
+        missing: "The repository has no compute.yaml for this DC, so its instances come only from datacenters.yaml instance_overrides",
         local: "Last refreshed from a local checkout",
         unknown: "Not refreshed since the source was set up",
       }[this.sourceFor(name).state] || "";

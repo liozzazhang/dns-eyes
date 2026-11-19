@@ -8,8 +8,11 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
+
+import yaml
 
 from dns_eyes.config.loader import DnsEyesConfig, InfobloxGmSshConfig
 from dns_eyes.grid.client import WapiClient, WapiConfig
@@ -83,6 +86,21 @@ def _wapi_sources(wapi, key: str) -> str:  # noqa: ANN001
     return ", ".join(parts)
 
 
+def grid_master_ssh(cfg: DnsEyesConfig) -> InfobloxGmSshConfig:
+    """The ``grid_master`` section of ssh.yaml, read fresh on each call.
+
+    Falls back to ``infoblox.gm_ssh`` in dns-eyes.yaml, where it used to live.
+    """
+    try:
+        doc = yaml.safe_load(Path(cfg.verification.ssh_profiles).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        doc = {}
+    section = doc.get("grid_master") if isinstance(doc, dict) else None
+    if isinstance(section, dict) and section.get("host"):
+        return InfobloxGmSshConfig.model_validate({k: v for k, v in section.items() if v is not None})
+    return cfg.infoblox.gm_ssh
+
+
 class GridSyncService:
     """Coordinates data collection and snapshot persistence."""
 
@@ -114,7 +132,7 @@ class GridSyncService:
                 password=password,
             )
         )
-        return cls(client, gm_ssh=cfg.infoblox.gm_ssh)
+        return cls(client, gm_ssh=grid_master_ssh(cfg))
 
     # ── Collection phases (each can run independently) ────────────────
 

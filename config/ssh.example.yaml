@@ -1,8 +1,10 @@
-# ssh_profiles.yaml — reference. dns-eyes creates a minimal copy in its data
+# ssh.yaml — reference. dns-eyes creates a minimal copy in its data
 # directory on first start; edit it in the portal under Admin → Config.
+# It is read on every run, so changes apply without a restart.
 #
-# Two sections: "probe" (Linux hosts that run dig against the anycast VIPs)
-# and "infoblox" (NIOS CLI over SSH to each member's management IP).
+# Three sections: "probe" (Linux hosts that run dig against the anycast VIPs),
+# "infoblox" (NIOS CLI over SSH to each member's management IP) and
+# "grid_master" (license data for the Grid pages).
 #
 # ── Credentials ───────────────────────────────────────────────────────────────
 # Password authentication goes through sshpass and never appears on the ssh
@@ -66,3 +68,14 @@ infoblox:
   # dfw14:
   #   proxy_jump: user@bastion-dfw.example.com
   #   password_secret_ref: INFOBLOX_SSH_PASSWORD_DFW14
+
+grid_master:
+  # WAPI has no per-member static licenses; dns-eyes reads them with
+  # "show license csv" on the Grid Master. Leave host empty to skip.
+  host: gm.example.com
+  user: admin
+  password_secret_ref: INFOBLOX_GM_SSH_PASSWORD
+  proxy_jump: null
+  identity_file: null
+  extra_ssh_options:
+    - StrictHostKeyChecking=accept-new

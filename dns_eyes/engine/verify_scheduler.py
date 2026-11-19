@@ -108,9 +108,9 @@ class VerifyScheduler:
     store:
         Unified store handle.
     verify_config_path:
-        Path to ``verify.yaml``.
+        Path to ``datacenters.yaml``.
     ssh_profiles_path:
-        Path to ``ssh_profiles.yaml``.
+        Path to ``ssh.yaml``.
     scheduler_cfg:
         ``SchedulerConfig`` from ``dns-eyes.yaml``.
     repo_root:

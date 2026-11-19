@@ -62,7 +62,7 @@ class FeatureContext:
     debug: Callable[[str], None] | None = None
     #: Longer per-step progress lines (same as debug SSH, or ``VERIFICATION_PROGRESS_VERBOSE=1``).
     verbose_progress: bool = False
-    #: From ``verify.yaml`` ``output.detail_max_chars``; caps Subcheck ``detail`` text in reports.
+    #: From ``datacenters.yaml`` ``output.detail_max_chars``; caps Subcheck ``detail`` text in reports.
     detail_max_chars: int = 500
     #: Effective max parallel workers for probe-class features (``min(verify, len(probe_hosts))``).
     probe_concurrency: int = 1

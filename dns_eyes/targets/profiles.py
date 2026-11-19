@@ -53,7 +53,7 @@ def resolve_sshpass_secret(
 
     0. Portal secret named by ``secret_ref`` (``password_secret_ref``), when a resolver is installed.
     1. Environment variable named by ``password_env``, if set and non-empty (overrides file/YAML).
-    2. Inline ``password`` from YAML (local ``ssh_profiles.yaml``, not committed).
+    2. Inline ``password`` from YAML (local ``ssh.yaml``, not committed).
     3. First line (strip) from ``password_file`` if the path exists.
     """
     from_ref = resolve_secret_ref(secret_ref)
@@ -78,12 +78,12 @@ def resolve_sshpass_secret(
 # Named Secrets registry
 # ─────────────────────────────────────────────────────────────────────────────
 # Probes can opt into a per-host password by referencing a named secret defined
-# in the top-level ``secrets:`` section of ssh_profiles.yaml.  The DB only
+# in the top-level ``secrets:`` section of ssh.yaml.  The DB only
 # stores the *name* (``password_secret_ref``); the actual password is resolved
 # at runtime through the same three-tier mechanism as the global probe
 # password (env > inline > file).
 #
-# Example ``ssh_profiles.yaml``:
+# Example ``ssh.yaml``:
 #
 #     secrets:
 #       ord01_eye:
@@ -100,7 +100,7 @@ def resolve_sshpass_secret(
 
 @dataclass(frozen=True)
 class NamedSecret:
-    """A persisted, name-addressable secret defined in ``ssh_profiles.yaml``.
+    """A persisted, name-addressable secret defined in ``ssh.yaml``.
 
     Resolution order matches :func:`resolve_sshpass_secret` — env var wins
     over inline YAML which wins over file.  Only the *name* is ever stored in
@@ -131,7 +131,7 @@ def _load_secrets_section(doc: dict[str, Any]) -> dict[str, NamedSecret]:
     """Parse the optional top-level ``secrets:`` section. Empty/missing → {}."""
     sec = doc.get("secrets") or {}
     if not isinstance(sec, dict):
-        raise ValueError("ssh_profiles.yaml: 'secrets' must be a mapping")
+        raise ValueError("ssh.yaml: 'secrets' must be a mapping")
     out: dict[str, NamedSecret] = {}
     for name, val in sec.items():
         key = str(name).strip()
@@ -585,7 +585,7 @@ def _infoblox_bundle_from_doc(doc: dict[str, Any]) -> InfobloxSSHProfileBundle:
 
 
 def empty_ssh_profiles() -> tuple[ProbeSSHProfile, InfobloxSSHProfileBundle]:
-    """Profiles for an empty ``ssh_profiles.yaml``: no YAML probes, Infoblox defaults only."""
+    """Profiles for an empty ``ssh.yaml``: no YAML probes, Infoblox defaults only."""
     return ProbeSSHProfile.from_project_doc({}), _infoblox_bundle_from_doc({})
 
 

@@ -15,6 +15,7 @@ from dns_eyes.api.auth import hash_password
 from dns_eyes.config.bootstrap import STARTER_DNS_EYES, prepare_runtime, session_key_file
 from dns_eyes.config.loader import DnsEyesConfig, load_config
 from dns_eyes.config.models import AuthSource, UserRecord, UserRole
+from dns_eyes.grid.sync import grid_master_ssh
 from dns_eyes.security.secret_box import load_secret_box
 from dns_eyes.store.sqlite import SQLiteStore
 from dns_eyes.targets.profiles import empty_ssh_profiles, load_ssh_profiles, set_secret_resolver
@@ -36,16 +37,16 @@ def test_prepare_runtime_creates_everything_once(data: Path):
     cfg = load_config()
     prepare_runtime(cfg)
 
-    for name in ("verify.yaml", "ssh_profiles.yaml"):
+    for name in ("datacenters.yaml", "ssh.yaml"):
         assert (data / name).is_file()
     for key in (data / ".secret" / "secrets.key", session_key_file(cfg)):
         assert stat.S_IMODE(key.stat().st_mode) == 0o600
     assert load_secret_box(key_file=data / ".secret" / "secrets.key") is not None
 
-    (data / "verify.yaml").write_text("defaults: {}\ndcs: {}\n", encoding="utf-8")
+    (data / "datacenters.yaml").write_text("defaults: {}\ndcs: {}\n", encoding="utf-8")
     session = session_key_file(cfg).read_text()
     prepare_runtime(cfg)
-    assert (data / "verify.yaml").read_text() == "defaults: {}\ndcs: {}\n"
+    assert (data / "datacenters.yaml").read_text() == "defaults: {}\ndcs: {}\n"
     assert session_key_file(cfg).read_text() == session
 
 
@@ -60,11 +61,39 @@ def test_injected_keys_are_not_written(data: Path, monkeypatch):
 def test_starter_files_parse(data: Path):
     cfg = load_config()
     prepare_runtime(cfg)
-    probe, bundle = load_ssh_profiles(data / "ssh_profiles.yaml")
+    probe, bundle = load_ssh_profiles(data / "ssh.yaml")
     assert probe.user is None
     assert bundle.for_dc("any").password_secret_ref == "INFOBLOX_SSH_PASSWORD"
-    verify = yaml.safe_load((data / "verify.yaml").read_text())
+    verify = yaml.safe_load((data / "datacenters.yaml").read_text())
     assert verify["dcs"] == {}
+    assert grid_master_ssh(cfg) == cfg.infoblox.gm_ssh
+
+
+def test_files_under_their_pre_rename_names_keep_working(data: Path):
+    data.mkdir()
+    (data / "verify.yaml").write_text("defaults: {}\ndcs: {}\n", encoding="utf-8")
+    (data / "ssh_profiles.yaml").write_text("probe: {}\n", encoding="utf-8")
+    cfg = load_config()
+    assert cfg.verification.config == data / "verify.yaml"
+    assert cfg.verification.ssh_profiles == data / "ssh_profiles.yaml"
+    prepare_runtime(cfg)
+    assert not (data / "datacenters.yaml").exists()
+    assert not (data / "ssh.yaml").exists()
+
+
+def test_grid_master_is_read_from_ssh_yaml(data: Path):
+    cfg = DnsEyesConfig.model_validate({"infoblox": {"gm_ssh": {"host": "old-gm.example.com"}}})
+    prepare_runtime(cfg)
+    assert grid_master_ssh(cfg).host == "old-gm.example.com"
+
+    ssh = data / "ssh.yaml"
+    ssh.write_text(
+        ssh.read_text().replace("host: null                    # e.g. gm.example.com", "host: gm.example.com"),
+        encoding="utf-8",
+    )
+    gm = grid_master_ssh(cfg)
+    assert (gm.host, gm.user, gm.password_secret_ref) == ("gm.example.com", "admin", "INFOBLOX_GM_SSH_PASSWORD")
+    assert gm.proxy_jump == ""
 
 
 def test_example_config_matches_starter():
@@ -117,9 +146,11 @@ def test_session_key_file_signs_tokens(admin_client):
 def test_config_page_offers_starter_and_applies_infoblox_live(admin_client, data: Path):
     client, _app, cfg = admin_client
     files = {f["name"]: f for f in client.get("/api/config").json()}
+    assert list(files) == ["dns-eyes.yaml", "datacenters.yaml", "ssh.yaml"]
+    assert all(f["title"] and f["description"] for f in files.values())
     assert files["dns-eyes.yaml"]["exists"] is False
     assert files["dns-eyes.yaml"]["content"] == STARTER_DNS_EYES
-    assert files["verify.yaml"]["exists"] is True
+    assert files["datacenters.yaml"]["exists"] is True
 
     content = STARTER_DNS_EYES.replace('base_url: ""', "base_url: https://gm.example.com/wapi")
     resp = client.put("/api/config/dns-eyes.yaml", json={"content": content})
@@ -131,9 +162,9 @@ def test_config_page_offers_starter_and_applies_infoblox_live(admin_client, data
 
 def test_dc_added_in_verify_yaml_imports_with_its_own_anycast(admin_client):
     client, _store, cfg = admin_client
-    starter = client.get("/api/config/verify.yaml").json()["content"]
+    starter = client.get("/api/config/datacenters.yaml").json()["content"]
     content = starter.replace("dcs: {}\n#  dfw1:", "dcs:\n  dfw1:").replace("\n#    ", "\n    ")
-    assert client.put("/api/config/verify.yaml", json={"content": content}).status_code == 200
+    assert client.put("/api/config/datacenters.yaml", json={"content": content}).status_code == 200
 
     assert [a["dc_name"] for a in client.get("/api/dcs/available").json()] == ["dfw1"]
     assert client.post("/api/dcs/dfw1/import").status_code == 200

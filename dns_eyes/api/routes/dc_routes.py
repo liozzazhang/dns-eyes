@@ -48,7 +48,7 @@ def import_warnings(snapshot: Snapshot | None, dc_name: str, repo_root: Path | N
         if repo_root is None:
             return [
                 "No DC source is configured and the local dc_root was not found, "
-                "so instances come only from verify.yaml instance_overrides"
+                "so instances come only from datacenters.yaml instance_overrides"
             ]
         return []
     warnings = []
@@ -59,7 +59,7 @@ def import_warnings(snapshot: Snapshot | None, dc_name: str, repo_root: Path | N
     if snapshot.dc_file(dc_name) is None:
         warnings.append(
             f"{snapshot.path}/{dc_name.lower()}/compute.yaml is not in {snapshot.repo} at "
-            f"{snapshot.short}, so instances come only from verify.yaml instance_overrides"
+            f"{snapshot.short}, so instances come only from datacenters.yaml instance_overrides"
         )
     return warnings
 
@@ -89,7 +89,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         named_templates = _extract_named_templates(raw, defaults)
         dcs_section = raw.get("dcs") or {}
         if not isinstance(dcs_section, dict):
-            raise HTTPException(status_code=500, detail="No DCs section in verify.yaml")
+            raise HTTPException(status_code=500, detail="No DCs section in datacenters.yaml")
 
         repo_root = _resolve_repo_root(None, defaults)
         return raw, defaults, named_templates, dcs_section, repo_root
@@ -184,7 +184,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         return result
 
     # ------------------------------------------------------------------
-    #  GET /available — DCs defined in verify.yaml (for "Add DC" UI)
+    #  GET /available — DCs defined in datacenters.yaml (for "Add DC" UI)
     #  Must be registered before /{dc_name} to avoid path capture.
     # ------------------------------------------------------------------
 
@@ -193,7 +193,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         dependencies=[Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR))],
     )
     async def list_available_dcs():
-        """Return DCs defined in verify.yaml with their import status."""
+        """Return DCs defined in datacenters.yaml with their import status."""
         _raw, _defaults, _named_templates, dcs_section, _repo_root = _load_verify()
 
         store = get_store()
@@ -331,7 +331,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         dependencies=[Depends(require_role(UserRole.ADMIN, UserRole.OPERATOR))],
     )
     async def import_dc(dc_name: str, overwrite: bool = False):
-        """Re-import a DC from verify.yaml + compute.yaml.
+        """Re-import a DC from datacenters.yaml + compute.yaml.
 
         Default (smart merge):
         - Overridden role fields are preserved; non-overridden are refreshed.
@@ -348,7 +348,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         if dc_data is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"DC {dc_name!r} not defined in verify.yaml",
+                detail=f"DC {dc_name!r} not defined in datacenters.yaml",
             )
 
         snapshot = await asyncio.to_thread(source_snapshot_or_502, dc_source, 0)

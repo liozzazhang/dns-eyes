@@ -4,7 +4,7 @@ The portal launches this module as a subprocess
 (``python -m dns_eyes.engine.probe_run --anycast ...``) and parses its text
 output, so a long SSH fan-out never blocks the API worker.
 
-Probe hosts come from ``ssh_profiles.yaml`` overlaid with the probes
+Probe hosts come from ``ssh.yaml`` overlaid with the probes
 registered in the portal database; ``password_secret_ref`` /
 ``key_secret_ref`` resolve against the portal's encrypted secrets.
 """
@@ -32,8 +32,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--features", default=None, help="Comma-separated probe feature IDs (default: all).")
     parser.add_argument("--label", default=None, help="Label for the run (default: 'anycast').")
     parser.add_argument("--queries", default=None, help="Comma-separated DNS queries; overrides resolver_queries.")
-    parser.add_argument("--ssh-profiles", type=Path, required=True, help="ssh_profiles.yaml path.")
-    parser.add_argument("--verify-config", type=Path, default=None, help="verify.yaml path (output options).")
+    parser.add_argument("--ssh-profiles", type=Path, required=True, help="ssh.yaml path.")
+    parser.add_argument("--verify-config", type=Path, default=None, help="datacenters.yaml path (output options).")
     parser.add_argument("--store-db", type=Path, default=None, help="Portal SQLite DB (probes and secrets).")
     parser.add_argument("--no-preflight", action="store_true", help="Skip the SSH reachability check.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug SSH to stderr.")

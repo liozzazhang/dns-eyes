@@ -48,20 +48,18 @@ infoblox:                          # Grid pages (read-only inventory)
     base_url: ""                   # e.g. https://gm.example.com/wapi
     verify_tls: true
     # secrets: INFOBLOX_WAPI_USERNAME, INFOBLOX_WAPI_PASSWORD
-  gm_ssh:                          # per-member licenses, read over SSH from the Grid Master
-    host: ""
-    user: admin
-    # secret: INFOBLOX_GM_SSH_PASSWORD
+  # Grid Master SSH (per-member licenses) is configured in ssh.yaml.
 """
 
-STARTER_VERIFY = """\
-# verify.yaml — verification defaults and the default check template.
+STARTER_DATACENTERS = """\
+# datacenters.yaml — data centers to import, and the default check template.
 #
-# On first start the template below becomes the check definitions and the
-# "default" check template in the portal; from then on DCs, anycast VIPs and
-# checks are managed there (Admin → DC Sites, Check Policy). DCs listed under
-# "dcs" are imported on first start and by Admin → Config → Reseed.
-# Full reference: config/verify.example.yaml in the dns-eyes repository.
+# This file is an import source. On first start the template below becomes
+# the check definitions and the "default" check template in the portal, and
+# DCs listed under "dcs" are imported; from then on DCs, anycast VIPs and
+# checks are edited in the portal (Admin → DC Sites, Check Policy). Editing a
+# DC here changes nothing until it is imported again (Add DC / Reseed).
+# Full reference: config/datacenters.example.yaml in the dns-eyes repository.
 defaults:
   probe_region: all          # which probes test a DC: all, a region, or DC prefixes
   probe_concurrency: 5
@@ -125,13 +123,14 @@ dcs: {{}}
 #          - {{instance_name: NS102, management_ip: 203.0.113.12}}
 """
 
-STARTER_SSH_PROFILES = """\
-# ssh_profiles.yaml — how dns-eyes logs in to probe hosts and Infoblox members.
+STARTER_SSH = """\
+# ssh.yaml — how dns-eyes logs in over SSH: probe hosts, Infoblox members and
+# the Grid Master. Read on every run, so changes apply without a restart.
 #
 # Probe hosts are added in the portal (Probes). Store passwords and SSH keys
 # in Admin → Secrets and reference them by name with password_secret_ref;
 # a probe can also carry its own user and secret.
-# Full reference: config/ssh_profiles.example.yaml in the dns-eyes repository.
+# Full reference: config/ssh.example.yaml in the dns-eyes repository.
 probe:
   user: null                    # default SSH user for probes
   password_secret_ref: null     # e.g. PROBE_SSH_PASSWORD
@@ -149,6 +148,12 @@ infoblox:
       - StrictHostKeyChecking=accept-new
   # dfw14:                      # per-DC override, keyed by DC name
   #   proxy_jump: user@bastion-dfw.example.com
+
+grid_master:                    # per-member licenses for the Grid pages (NIOS CLI)
+  host: null                    # e.g. gm.example.com
+  user: admin
+  password_secret_ref: INFOBLOX_GM_SSH_PASSWORD
+  proxy_jump: null
 """
 
 
@@ -156,10 +161,10 @@ def starter_content(name: str, cfg: DnsEyesConfig) -> str:
     """Template shown in Admin → Config for a file that does not exist yet."""
     if name == "dns-eyes.yaml":
         return STARTER_DNS_EYES
-    if name == "verify.yaml":
-        return STARTER_VERIFY.format(reports_dir=_reports_dir(cfg))
-    if name == "ssh_profiles.yaml":
-        return STARTER_SSH_PROFILES
+    if name == "datacenters.yaml":
+        return STARTER_DATACENTERS.format(reports_dir=_reports_dir(cfg))
+    if name == "ssh.yaml":
+        return STARTER_SSH
     return ""
 
 
@@ -168,7 +173,7 @@ def _reports_dir(cfg: DnsEyesConfig) -> Path:
 
 
 def secret_dir(cfg: DnsEyesConfig) -> Path:
-    """``<dir of ssh_profiles.yaml>/.secret`` — where the generated keys live."""
+    """``<dir of ssh.yaml>/.secret`` — where the generated keys live."""
     return default_key_file_for_config_dir(Path(cfg.verification.ssh_profiles).parent).parent
 
 
@@ -199,8 +204,8 @@ def prepare_runtime(cfg: DnsEyesConfig) -> None:
     """Create whatever a zero-config start needs and is not there yet."""
     Path(cfg.store.sqlite.path).parent.mkdir(parents=True, exist_ok=True)
 
-    _write_starter(Path(cfg.verification.config), starter_content("verify.yaml", cfg))
-    _write_starter(Path(cfg.verification.ssh_profiles), starter_content("ssh_profiles.yaml", cfg))
+    _write_starter(Path(cfg.verification.config), starter_content("datacenters.yaml", cfg))
+    _write_starter(Path(cfg.verification.ssh_profiles), starter_content("ssh.yaml", cfg))
 
     master_key = default_key_file_for_config_dir(Path(cfg.verification.ssh_profiles).parent)
     if not os.environ.get("DNS_EYES_SECRETS_KEY", "").strip() and not master_key.exists():
