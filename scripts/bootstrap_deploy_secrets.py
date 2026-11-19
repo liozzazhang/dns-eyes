@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Bootstrap deploy/secrets/.env with Portal session crypto only.
+"""Bootstrap deploy/secrets/.env with the portal session key.
 
 Operational passwords (probe SSH, Infoblox GM SSH, WAPI, …) are **not**
-written here.  After deploy, add them via Admin → Secrets in the Portal (stored
-encrypted in the DB), or reference ``password_file: config/.secret/*.pwd`` in
-``ssh_profiles.yaml`` and run ``make deploy-secrets`` so those files are copied
-to the target host.
+written here: after deploy, add them in the portal under Admin → Secrets.
 """
 
 from __future__ import annotations
@@ -35,16 +32,9 @@ def _write_env(path: Path, secret_key: str) -> None:
         "# ── Portal session (required) ───────────────────────────────────────",
         f"DNS_EYES_SECRET_KEY={secret_key}",
         "",
-        "# ── Credential patterns (do NOT put passwords here) ───────────────────",
-        "#",
-        "# 1) Portal → Admin → Secrets: probe passwords (password_secret_ref in DB).",
-        "#    Requires config/.secret/secrets.key on the host (synced by deploy-secrets).",
-        "#",
-        "# 2) ssh_profiles.yaml password_file, e.g.:",
-        "#      password_file: config/.secret/infoblox.pwd",
-        "#    deploy-secrets copies referenced *.pwd files under config/.secret/.",
-        "#",
-        "# Grid WAPI credentials are configured in the Portal after deploy.",
+        "# Do NOT put passwords here: add them in the portal under Admin → Secrets.",
+        "# The secrets master key is generated in the data volume on first start;",
+        "# set DNS_EYES_SECRETS_KEY here instead to keep it out of that volume.",
         "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")

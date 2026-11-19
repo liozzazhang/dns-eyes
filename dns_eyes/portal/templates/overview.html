@@ -54,7 +54,7 @@
       <template x-if="dcs.length === 0 && !loading">
         <div class="empty-state">
           <h3>No data centers configured</h3>
-          <p>Import DCs via <code>dns-eyes dc import-all</code></p>
+          <p>Add one under <a href="/portal/admin/dcs">Admin → DC Sites</a></p>
         </div>
       </template>
       <div class="dc-grid">
@@ -92,7 +92,7 @@
       <template x-if="runs.length === 0 && !loading">
         <div class="empty-state">
           <h3>No runs yet</h3>
-          <p>Run <code>dns-eyes verify --dc &lt;dc&gt;</code> to create your first run</p>
+          <p>Start one from the <a href="/portal/job-console">Job Console</a></p>
         </div>
       </template>
       <table class="data-table" x-show="runs.length > 0">

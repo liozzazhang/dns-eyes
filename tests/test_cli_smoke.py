@@ -1,4 +1,4 @@
-"""Smoke tests: CLI import and --help."""
+"""Smoke tests: the CLI only starts the portal."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ from dns_eyes.cli.main import app
 runner = CliRunner()
 
 
-def test_root_help():
+def test_root_help_lists_only_serve():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "dns-eyes" in result.output.lower() or "dns" in result.output.lower()
+    assert "serve" in result.output
+    for removed in ("verify", "preflight", "probe", "report", "matrix", "grid"):
+        assert f" {removed} " not in result.output
 
 
 def test_version():
@@ -22,31 +24,7 @@ def test_version():
     assert __version__ in result.output
 
 
-def test_verify_help():
-    result = runner.invoke(app, ["verify", "--help"])
+def test_serve_help():
+    result = runner.invoke(app, ["serve", "--help"])
     assert result.exit_code == 0
-    assert "verify" in result.output.lower()
-
-
-def test_preflight_help():
-    result = runner.invoke(app, ["preflight", "--help"])
-    assert result.exit_code == 0
-    assert "preflight" in result.output.lower()
-
-
-def test_probe_help():
-    result = runner.invoke(app, ["probe", "--help"])
-    assert result.exit_code == 0
-    assert "probe" in result.output.lower()
-
-
-def test_infoblox_help():
-    result = runner.invoke(app, ["infoblox", "--help"])
-    assert result.exit_code == 0
-    assert "infoblox" in result.output.lower()
-
-
-def test_report_help():
-    result = runner.invoke(app, ["report", "--help"])
-    assert result.exit_code == 0
-    assert "report" in result.output.lower()
+    assert "--port" in result.output

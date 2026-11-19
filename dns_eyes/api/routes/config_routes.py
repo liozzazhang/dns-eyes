@@ -19,6 +19,7 @@ class ConfigFileResponse(BaseModel):
     path: str
     content: str
     exists: bool
+    note: str = ""
 
 
 class ConfigFileSaveRequest(BaseModel):
@@ -30,25 +31,41 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
     router = APIRouter(prefix="/api/config", tags=["config"])
     _get_store = get_store
 
-    def _resolve_config_paths() -> dict[str, Path]:
-        from dns_eyes.config.loader import (
-            find_config,
-            resolve_ssh_profiles_path,
-            resolve_verify_yaml_path,
-        )
+    def _cfg():
+        from dns_eyes.config.loader import load_config
 
-        dns_eyes_cfg = find_config() or Path("dns-eyes.yaml")
-        if app_cfg is not None:
-            verify_path = Path(app_cfg.verification.config)
-            ssh_path = Path(app_cfg.verification.ssh_profiles)
-        else:
-            verify_path = resolve_verify_yaml_path()
-            ssh_path = resolve_ssh_profiles_path()
+        return app_cfg if app_cfg is not None else load_config()
+
+    def _read(name: str, p: Path) -> ConfigFileResponse:
+        from dns_eyes.config.bootstrap import starter_content
+
+        exists = p.is_file()
+        content = p.read_text(encoding="utf-8") if exists else starter_content(name, _cfg())
+        return ConfigFileResponse(name=name, path=str(p), content=content, exists=exists)
+
+    def _resolve_config_paths() -> dict[str, Path]:
+        cfg = _cfg()
         return {
-            "dns-eyes.yaml": dns_eyes_cfg,
-            "verify.yaml": verify_path,
-            "ssh_profiles.yaml": ssh_path,
+            "dns-eyes.yaml": cfg.source_path,
+            "verify.yaml": Path(cfg.verification.config),
+            "ssh_profiles.yaml": Path(cfg.verification.ssh_profiles),
         }
+
+    def _apply_live(content: str) -> str:
+        """Validate a new dns-eyes.yaml and apply what can change without a restart."""
+        import yaml
+        from pydantic import ValidationError
+
+        from dns_eyes.config.loader import DnsEyesConfig
+
+        try:
+            new_cfg = DnsEyesConfig.model_validate(yaml.safe_load(content) or {})
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid dns-eyes.yaml: {exc}") from exc
+        if app_cfg is None:
+            return "Restart dns-eyes to apply."
+        app_cfg.infoblox = new_cfg.infoblox
+        return "Infoblox settings applied. Other sections take effect after a restart."
 
     @router.get(
         "",
@@ -56,22 +73,7 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
         dependencies=[Depends(require_role(UserRole.ADMIN))],
     )
     async def list_configs():
-        paths = _resolve_config_paths()
-        result = []
-        for name, p in paths.items():
-            exists = p.is_file()
-            content = ""
-            if exists:
-                content = p.read_text(encoding="utf-8")
-            result.append(
-                ConfigFileResponse(
-                    name=name,
-                    path=str(p),
-                    content=content,
-                    exists=exists,
-                )
-            )
-        return result
+        return [_read(name, p) for name, p in _resolve_config_paths().items()]
 
     # NOTE: /db-export MUST be registered before /{name} so the static path
     # wins over the wildcard in Starlette's first-match routing.
@@ -142,10 +144,7 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
         paths = _resolve_config_paths()
         if name not in paths:
             raise HTTPException(status_code=404, detail=f"Unknown config: {name}")
-        p = paths[name]
-        exists = p.is_file()
-        content = p.read_text(encoding="utf-8") if exists else ""
-        return ConfigFileResponse(name=name, path=str(p), content=content, exists=exists)
+        return _read(name, paths[name])
 
     @router.put(
         "/{name}",
@@ -164,6 +163,10 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
         except yaml.YAMLError as exc:
             raise HTTPException(status_code=422, detail=f"Invalid YAML: {exc}") from exc
 
+        note = ""
+        if name == "dns-eyes.yaml":
+            note = _apply_live(body.content)
+
         p = paths[name]
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -178,14 +181,10 @@ def _make_router(get_store, get_token, *, dc_source: DCSourceService | None = No
                 status_code=409,
                 detail=(
                     f"Cannot write {name} at {p}: {exc.strerror or exc}. "
-                    "This file is likely mounted read-only in the container "
-                    "(secret configs such as ssh_profiles.yaml are bind-mounted "
-                    "':ro'). Edit it on the host — e.g. "
-                    "deploy/secrets/config/ssh_profiles.yaml — and redeploy; "
-                    "the health monitor hot-reloads it on the next check."
+                    "It is probably bind-mounted read-only; edit it on the host instead."
                 ),
             ) from exc
-        return ConfigFileResponse(name=name, path=str(p), content=body.content, exists=True)
+        return ConfigFileResponse(name=name, path=str(p), content=body.content, exists=True, note=note)
 
     @router.post(
         "/reseed",

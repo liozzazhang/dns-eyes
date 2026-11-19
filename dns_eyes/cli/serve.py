@@ -74,6 +74,10 @@ def serve(
 
     \b
     Requires the [server] extra:  pip install dns-eyes[server]
+    \b
+    Needs no configuration: the database, keys, verify.yaml and
+    ssh_profiles.yaml are created under $DNS_EYES_DATA_DIR (default ./data)
+    and edited from the portal.
 
     \b
     Examples:
@@ -92,9 +96,14 @@ def serve(
         )
         raise typer.Exit(1) from exc
 
-    from dns_eyes.config.loader import load_config
+    from dns_eyes.config.bootstrap import prepare_runtime
+    from dns_eyes.config.loader import data_dir, load_config
 
+    if config is not None:
+        # The uvicorn factory re-loads the config in the worker process(es).
+        os.environ["DNS_EYES_CONFIG"] = str(config.expanduser().resolve())
     cfg = load_config(config)
+    prepare_runtime(cfg)
 
     effective_host = cfg.portal.host if host == "0.0.0.0" else host
     effective_port = cfg.portal.port if port == 8080 else port
@@ -114,6 +123,7 @@ def serve(
         proxy_kwargs["forwarded_allow_ips"] = forwarded_allow_ips
 
     typer.echo(f"Starting dns-eyes portal on {scheme}://{effective_host}:{effective_port}")
+    typer.echo(f"Data directory: {data_dir().resolve()}")
     typer.echo(f"API docs: {scheme}://{effective_host}:{effective_port}/docs")
     if forwarded_allow_ips:
         typer.echo(f"Trusting X-Forwarded-* from: {forwarded_allow_ips}")

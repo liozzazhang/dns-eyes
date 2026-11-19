@@ -1179,11 +1179,10 @@ class HealthMonitor:
                 logger.exception("History prune failed")
 
     async def _check_dc(self, dc_name: str) -> DCStatusRecord:
-        """Derive DC health from the latest ``dns-eyes verify`` run.
+        """Derive DC health from the latest verification run.
 
         **Principle**: a DC's health is determined by the results of its
-        most recent verification run — the same checks that the CLI
-        ``dns-eyes verify <dc>`` executes:
+        most recent verification run, i.e. every check configured for it:
 
         * All probe checks (``probe_dig_resolver_tcp``,
           ``probe_dig_hostname_bind``, ``probe_dig_instance_fqdn``, etc.)

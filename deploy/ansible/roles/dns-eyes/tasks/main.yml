@@ -177,25 +177,13 @@
     group: "{{ ansible_user }}"
     mode: "0755"
 
-- name: Create config directory
+- name: Create the data directory
   ansible.builtin.file:
-    path: "{{ dns_eyes_install_dir }}/config"
-    state: directory
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0750"
-
-- name: Create persistent data directories
-  ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ dns_eyes_data_dir }}"
     state: directory
     owner: root
     group: root
     mode: "0750"
-  loop:
-    - "{{ dns_eyes_data_dir }}"
-    - "{{ dns_eyes_backup_dir }}"
-    - "{{ dns_eyes_reports_dir }}"
 
 - name: Ensure root docker config directory exists
   ansible.builtin.file:
@@ -216,57 +204,6 @@
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0600"
-
-- name: Check for ssh_profiles in deploy secrets
-  ansible.builtin.stat:
-    path: "{{ deploy_secrets_dir }}/config/ssh_profiles.yaml"
-  register: secret_ssh_profiles
-  delegate_to: localhost
-  become: false
-
-- name: Deploy ssh_profiles.yaml from secrets
-  ansible.builtin.copy:
-    src: "{{ deploy_secrets_dir }}/config/ssh_profiles.yaml"
-    dest: "{{ dns_eyes_install_dir }}/config/ssh_profiles.yaml"
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0600"
-  when: secret_ssh_profiles.stat.exists
-
-- name: Deploy ssh_profiles.yaml example fallback
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../config/ssh_profiles.example.yaml"
-    dest: "{{ dns_eyes_install_dir }}/config/ssh_profiles.yaml"
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0600"
-  when: not secret_ssh_profiles.stat.exists
-
-- name: Check for .secret directory in deploy secrets
-  ansible.builtin.stat:
-    path: "{{ deploy_secrets_dir }}/config/.secret"
-  register: secret_dot_secret
-  delegate_to: localhost
-  become: false
-
-- name: Deploy .secret directory
-  ansible.builtin.copy:
-    src: "{{ deploy_secrets_dir }}/config/.secret/"
-    dest: "{{ dns_eyes_install_dir }}/config/.secret/"
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0700"
-    directory_mode: "0700"
-  when: secret_dot_secret.stat.exists
-
-- name: Ensure empty .secret directory when not provided
-  ansible.builtin.file:
-    path: "{{ dns_eyes_install_dir }}/config/.secret"
-    state: directory
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0700"
-  when: not secret_dot_secret.stat.exists
 
 - name: Pull container image (podman)
   ansible.builtin.command:

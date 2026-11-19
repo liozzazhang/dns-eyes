@@ -7,12 +7,33 @@ from pathlib import Path
 from dns_eyes.config.loader import DnsEyesConfig, find_config, load_config
 
 
-def test_default_config():
+def test_default_config(monkeypatch):
+    monkeypatch.delenv("DNS_EYES_DATA_DIR", raising=False)
     cfg = DnsEyesConfig()
     assert cfg.store.backend == "sqlite"
-    assert cfg.report.layout == "ghpages"
-    assert cfg.portal.enabled is False
+    assert cfg.store.sqlite.path == Path("data/dns_eyes.db")
+    assert cfg.verification.config == Path("data/verify.yaml")
+    assert cfg.verification.ssh_profiles == Path("data/ssh_profiles.yaml")
+    assert cfg.portal.scheduler.enabled is True
     assert cfg.dc_root is None
+
+
+def test_data_dir_env_moves_every_default(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("DNS_EYES_DATA_DIR", str(tmp_path))
+    cfg = load_config(auto_discover=False)
+    assert cfg.store.sqlite.path == tmp_path / "dns_eyes.db"
+    assert cfg.verification.config == tmp_path / "verify.yaml"
+    assert cfg.report.output_dir == tmp_path / "reports"
+    assert cfg.source_path == tmp_path / "dns-eyes.yaml"
+
+
+def test_data_dir_config_file_is_picked_up(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("DNS_EYES_DATA_DIR", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dns-eyes.yaml").write_text("portal:\n  port: 9191\n", encoding="utf-8")
+    cfg = load_config()
+    assert cfg.portal.port == 9191
+    assert cfg.source_path == tmp_path / "dns-eyes.yaml"
 
 
 def test_load_from_yaml(tmp_path: Path):
@@ -29,7 +50,6 @@ report:
   layout: report
 
 portal:
-  enabled: true
   port: 9090
 
 dc_root: /some/external/dc
@@ -40,8 +60,8 @@ dc_root: /some/external/dc
     assert cfg.store.sqlite.path == Path("/tmp/test.db")
     assert cfg.report.output_dir == Path("my_docs")
     assert cfg.report.layout == "report"
-    assert cfg.portal.enabled is True
     assert cfg.portal.port == 9090
+    assert cfg.source_path == p
     assert cfg.dc_root == Path("/some/external/dc")
 
 
@@ -57,6 +77,7 @@ def test_find_config(tmp_path: Path):
     assert found.name == "dns-eyes.yaml"
 
 
-def test_find_config_not_found(tmp_path: Path):
+def test_find_config_not_found(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("DNS_EYES_DATA_DIR", str(tmp_path / "data"))
     found = find_config(tmp_path)
     assert found is None

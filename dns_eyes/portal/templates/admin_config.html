@@ -269,6 +269,8 @@ function configEditor() {
         f._saved = true;
         f.exists = true;
         this._originals[f.name] = f.content;
+        const saved = await resp.json().catch(() => ({}));
+        if (saved.note) Portal.toast(saved.note, "info");
         const ok = await this.runReconcile();
         if (ok) {
           Portal.toast(f.name + " saved & reconciled", "success");

@@ -46,7 +46,7 @@ def client(tmp_path) -> TestClient:
     cfg = DnsEyesConfig.model_validate(
         {
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "assets.db")}},
-            "portal": {"enabled": True, "secret_key": "test-secret-key-for-unit-tests-only"},
+            "portal": {"secret_key": "test-secret-key-for-unit-tests-only"},
         }
     )
     store = SQLiteStore(cfg.store.sqlite.path)

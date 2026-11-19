@@ -663,7 +663,6 @@ def _portal(
             "verification": {"config": str(verify), "ssh_profiles": str(tmp_path / "ssh_profiles.yaml")},
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "portal.db")}},
             "portal": {
-                "enabled": True,
                 "auto_seed": auto_seed,
                 "probe_health_enabled": False,
                 "secret_key": secrets.token_hex(24),

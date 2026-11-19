@@ -23,7 +23,7 @@ def cfg(tmp_path) -> DnsEyesConfig:
     return DnsEyesConfig.model_validate(
         {
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "smoke.db")}},
-            "portal": {"enabled": True, "secret_key": "test-secret-key-for-smoke-tests"},
+            "portal": {"secret_key": "test-secret-key-for-smoke-tests"},
             "auth": {"admin_email": "admin@test.com"},
         }
     )

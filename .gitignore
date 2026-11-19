@@ -1,7 +1,7 @@
-# Project specific files
+# Runtime data directory: database, generated keys, editable YAML, reports.
+data/
+# Local SSH profiles and their key/password files — never commit.
 config/ssh_profiles.yaml
-# Master encryption key + any plaintext password files for probe SSH
-# secrets — must NEVER be committed.  Directory is created on first run.
 config/.secret/
 .idea/
 
@@ -24,7 +24,6 @@ dc-source/
 # Local deployment config, compute.yaml checkout and generated reports.
 dns-eyes.yaml
 dc/
-docs/
 reports/
 
 # TLS material for the portal — never commit private keys.
@@ -33,10 +32,7 @@ dns_eyes/portal/static/certs/
 *.csr
 
 # Deploy secrets — never commit registry auth or runtime .env
-deploy/secrets/.env
-deploy/secrets/docker-config.json
-deploy/secrets/config/ssh_profiles.yaml
-deploy/secrets/config/.secret/
+deploy/secrets/
 
 # Local-only scratch space (archived stash patches, ad-hoc dumps).
 .local-archive/

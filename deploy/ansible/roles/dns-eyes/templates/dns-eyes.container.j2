@@ -7,7 +7,6 @@
 
    systemd generates dns-eyes.service from this file at daemon-reload. #}
 {% set rw_opts = (':' ~ selinux_relabel_flag) if selinux_relabel_flag else '' %}
-{% set ro_opts = ':ro' ~ ((',' ~ selinux_relabel_flag) if selinux_relabel_flag else '') %}
 [Unit]
 Description=dns-eyes portal
 Documentation=https://github.com/liozzazhang/dns-eyes
@@ -25,10 +24,6 @@ EnvironmentFile={{ dns_eyes_install_dir }}/.env
 Environment=FORWARDED_ALLOW_IPS={{ dns_eyes_forwarded_allow_ips }}
 {% endif %}
 Volume={{ dns_eyes_data_dir }}:/app/data{{ rw_opts }}
-Volume={{ dns_eyes_backup_dir }}:/app/backups{{ rw_opts }}
-Volume={{ dns_eyes_reports_dir }}:/app/docs/src{{ rw_opts }}
-Volume={{ dns_eyes_install_dir }}/config/ssh_profiles.yaml:/app/config/ssh_profiles.yaml{{ ro_opts }}
-Volume={{ dns_eyes_install_dir }}/config/.secret:/app/config/.secret{{ ro_opts }}
 # Quadlet runs the container with --rm, which deletes the default k8s-file log
 # along with it — a crash-looping container would leave nothing to debug.
 # journald keeps the output under `journalctl -u dns-eyes`.

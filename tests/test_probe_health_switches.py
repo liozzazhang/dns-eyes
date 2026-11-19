@@ -46,11 +46,10 @@ def client(tmp_path, store: SQLiteStore):
     cfg = DnsEyesConfig.model_validate(
         {
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "switches.db")}},
-            # auto_seed would import the repo's real DCs and their probes, so the
-            # counts below would drift with config/verify.yaml.  The app's own
+            # auto_seed would import whatever DCs verify.yaml lists, so the
+            # counts below would drift with it.  The app's own
             # monitor must not log in behind the tests' backs; they run their own.
             "portal": {
-                "enabled": True,
                 "auto_seed": False,
                 "secret_key": "test-secret-key-for-switch-tests",
                 "probe_health_enabled": False,

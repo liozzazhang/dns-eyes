@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import html
 import json
 import os
@@ -13,9 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
-from dns_eyes.config.verify_config import load_verify_config
-from dns_eyes.report.report_export import resolve_report_directory
 
 # verify-<dc>-YYYYMMDDTHHMMSSZ.html
 VERIFY_HTML_NAME = re.compile(r"^verify-([a-z0-9]+)-(\d{8}T\d{6}Z)\.html$", re.IGNORECASE)
@@ -264,86 +260,3 @@ def refresh_readiness_portal(
             "</div></body></html>"
         )
         (subdir / "index.html").write_text(dc_page, encoding="utf-8")
-
-
-def _default_verify_config_path() -> Path:
-    envv = os.environ.get("VERIFICATION_VERIFY_CONFIG")
-    if envv:
-        return Path(envv)
-    return Path.cwd() / "verify.yaml"
-
-
-def _resolve_dirs_from_verify_yaml(
-    repo_root: Path,
-    verify_config: Path | None,
-) -> tuple[Path | None, Path | None]:
-    """Return (reports_scan_dir, portal_dir) from YAML; either may be None if unset."""
-    if verify_config is None or not verify_config.is_file():
-        return None, None
-    vcfg = load_verify_config(verify_config)
-    scan = resolve_report_directory(vcfg.output.directory, repo_root)
-    if vcfg.output.readiness_portal_directory is not None:
-        portal = resolve_report_directory(vcfg.output.readiness_portal_directory, repo_root)
-    else:
-        portal = None
-    return scan, portal
-
-
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(
-        description="Regenerate readiness portal index pages. "
-        "Defaults for --reports-dir / --portal-dir come from verify.yaml output.directory "
-        "and output.readiness_portal_directory when unset.",
-    )
-    p.add_argument(
-        "--verify-config",
-        type=Path,
-        default=None,
-        help="Plan YAML (default: VERIFICATION_VERIFY_CONFIG or ./verify.yaml in cwd)",
-    )
-    p.add_argument(
-        "--reports-dir",
-        type=Path,
-        default=None,
-        help="Directory containing verify-<dc>-*.html (default: output.directory from verify.yaml, else <repo>/reports)",
-    )
-    p.add_argument(
-        "--portal-dir",
-        type=Path,
-        default=None,
-        help="Where to write index.html and <dc>/index.html (default: output.readiness_portal_directory or same as reports dir)",
-    )
-    p.add_argument(
-        "--max-per-dc",
-        type=int,
-        default=20,
-        help="Max reports listed per DC (default: 20)",
-    )
-    args = p.parse_args(argv)
-    root = Path(__file__).resolve().parents[2]
-    vcfg_path = args.verify_config if args.verify_config is not None else _default_verify_config_path()
-    y_scan, y_portal = _resolve_dirs_from_verify_yaml(root, vcfg_path)
-
-    rd = args.reports_dir
-    pd = args.portal_dir
-    if rd is None:
-        rd = y_scan if y_scan is not None else root / "reports"
-    if pd is None:
-        pd = y_portal if y_portal is not None else rd
-
-    refresh_readiness_portal(
-        rd,
-        portal_dir=pd,
-        max_per_dc=max(1, min(args.max_per_dc, 500)),
-    )
-    print(
-        f"Readiness portal updated: {pd.resolve()} (scan: {rd.resolve()})",
-        flush=True,
-    )
-    if vcfg_path.is_file():
-        print(f"  (verify config: {vcfg_path})", flush=True)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

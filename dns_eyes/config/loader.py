@@ -1,40 +1,13 @@
-"""Unified configuration for dns-eyes.
+"""Configuration for dns-eyes.
 
-Loads ``dns-eyes.yaml`` (or falls back to legacy ``verify.yaml`` + ``ssh_profiles.yaml``).
-All settings live in a single Pydantic model tree.
+Every setting has a default, so ``dns-eyes serve`` starts with no files at all.
+Runtime state lives in one data directory (``$DNS_EYES_DATA_DIR``, default
+``./data``): the SQLite database, the generated keys, ``verify.yaml`` and
+``ssh_profiles.yaml``. The last two, and ``dns-eyes.yaml`` itself, are edited
+from the portal (Admin → Config).
 
-Example ``dns-eyes.yaml``::
-
-    verification:
-      config: config/verify.yaml
-      ssh_profiles: config/ssh_profiles.yaml
-
-    dc_root: /path/to/dc   # optional
-
-    store:
-      backend: sqlite
-      sqlite:
-        path: dns_eyes.db
-      # postgresql:
-      #   dsn: postgresql://dns_eyes@host/dbname
-      # mongodb:
-      #   uri: mongodb://host:27017
-      #   database: dns_eyes
-
-    report:
-      output_dir: docs
-      layout: ghpages        # ghpages | report
-      max_per_dc: 20
-
-    portal:
-      enabled: false
-      host: 0.0.0.0
-      port: 8080
-
-    notifications:
-      webex:
-        enabled: false
-        room_id: ""
+``dns-eyes.yaml`` is optional. It is looked up via ``--config``,
+``$DNS_EYES_CONFIG``, the working directory, then the data directory. See ``dns-eyes.example.yaml`` for the keys worth changing.
 """
 
 from __future__ import annotations
@@ -44,7 +17,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
+
+
+def data_dir() -> Path:
+    """Directory for the database, generated keys and the editable YAML files."""
+    return Path(os.environ.get("DNS_EYES_DATA_DIR", "").strip() or "data")
+
 
 # ── Sub-models ────────────────────────────────────────────────────────
 
@@ -52,30 +31,19 @@ from pydantic import BaseModel, Field, field_validator
 class VerificationPaths(BaseModel):
     """Pointers to verify.yaml / ssh_profiles.yaml."""
 
-    config: Path = Path("config/verify.yaml")
-    ssh_profiles: Path = Path("config/ssh_profiles.yaml")
+    config: Path = Field(default_factory=lambda: data_dir() / "verify.yaml")
+    ssh_profiles: Path = Field(default_factory=lambda: data_dir() / "ssh_profiles.yaml")
 
 
 class SQLiteConfig(BaseModel):
-    path: Path = Path("dns_eyes.db")
-
-
-class PostgreSQLConfig(BaseModel):
-    dsn: str = ""
-
-
-class MongoDBConfig(BaseModel):
-    uri: str = ""
-    database: str = "dns_eyes"
+    path: Path = Field(default_factory=lambda: data_dir() / "dns_eyes.db")
 
 
 class StoreConfig(BaseModel):
-    """Persistence backend — used for runs, DC configs, users, and alerts."""
+    """Persistence — runs, DC configs, users, secrets, Grid snapshots."""
 
-    backend: Literal["sqlite", "postgresql", "mongodb"] = "sqlite"
+    backend: Literal["sqlite"] = "sqlite"
     sqlite: SQLiteConfig = Field(default_factory=SQLiteConfig)
-    postgresql: PostgreSQLConfig = Field(default_factory=PostgreSQLConfig)
-    mongodb: MongoDBConfig = Field(default_factory=MongoDBConfig)
     # Optional override for SQLite backup files.  When unset, backups live in
     # ``<sqlite-db-dir>/backups/`` (legacy layout).
     backup_dir: Path | None = None
@@ -84,16 +52,20 @@ class StoreConfig(BaseModel):
 class ReportConfig(BaseModel):
     """Static report generation (GitHub Pages / run-store HTML)."""
 
-    output_dir: Path = Path("docs")
+    output_dir: Path = Field(default_factory=lambda: data_dir() / "reports")
     layout: Literal["ghpages", "report"] = "ghpages"
     max_per_dc: int = 20
     reports_dir: Path | None = None
 
 
 class SchedulerConfig(BaseModel):
-    """Configuration for the automated DC verification scheduler."""
+    """Run queue for portal-triggered and scheduled DC verification.
 
-    enabled: bool = False
+    Each DC's periodic schedule is off until enabled on the DC page, so the
+    queue being on only means runs can be started from the portal.
+    """
+
+    enabled: bool = True
     max_concurrent_runs: int = 2
     default_interval: int = 300
     run_timeout: int = 1800  # max seconds per DC verification run
@@ -110,13 +82,8 @@ class TLSConfig(BaseModel):
 
 
 class PortalConfig(BaseModel):
-    """Live website portal (ThousandEyes-style dashboard) — Phase 3+.
+    """The web portal served by ``dns-eyes serve``."""
 
-    When ``enabled``, ``dns-eyes serve`` starts a FastAPI server on *host:port*
-    serving the Jinja2/HTMX frontend backed by the store.
-    """
-
-    enabled: bool = False
     host: str = "0.0.0.0"
     port: int = 8080
     secret_key: str = ""
@@ -191,15 +158,6 @@ class AuthConfig(BaseModel):
     sso: SsoConfig = Field(default_factory=SsoConfig)
 
 
-class WebexNotification(BaseModel):
-    enabled: bool = False
-    room_id: str = ""
-
-
-class NotificationsConfig(BaseModel):
-    webex: WebexNotification = Field(default_factory=WebexNotification)
-
-
 class InfobloxWapiConfig(BaseModel):
     """Infoblox WAPI connection options.
 
@@ -224,11 +182,8 @@ class InfobloxWapiConfig(BaseModel):
 
 
 class InfobloxSyncConfig(BaseModel):
-    """Background synchronization options for Infoblox Grid data."""
+    """Grid sync options (syncs run from the Grid page)."""
 
-    enabled: bool = False
-    interval_seconds: int = 1800
-    lookback_hours: int = 24
     snapshot_retention: int = 5
 
 
@@ -284,34 +239,14 @@ class DnsEyesConfig(BaseModel):
     report: ReportConfig = Field(default_factory=ReportConfig)
     portal: PortalConfig = Field(default_factory=PortalConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
-    notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     infoblox: InfobloxConfig = Field(default_factory=InfobloxConfig)
 
+    _source: Path | None = PrivateAttr(default=None)
 
-# ── Verification path resolution (env-var → hardcoded default) ────────
-
-_DEFAULT_VERIFY_CONFIG = Path("config/verify.yaml")
-_DEFAULT_SSH_PROFILES = Path("config/ssh_profiles.yaml")
-
-
-def resolve_verify_yaml_path(explicit: Path | None = None) -> Path:
-    """Resolve verify.yaml: CLI option → env ``VERIFICATION_VERIFY_CONFIG`` → hardcoded default."""
-    if explicit is not None:
-        return explicit
-    env = os.environ.get("VERIFICATION_VERIFY_CONFIG", "").strip()
-    if env:
-        return Path(env)
-    return _DEFAULT_VERIFY_CONFIG
-
-
-def resolve_ssh_profiles_path(explicit: Path | None = None) -> Path:
-    """Resolve ssh_profiles.yaml: CLI option → env ``VERIFICATION_SSH_PROFILES`` → hardcoded default."""
-    if explicit is not None:
-        return explicit
-    env = os.environ.get("VERIFICATION_SSH_PROFILES", "").strip()
-    if env:
-        return Path(env)
-    return _DEFAULT_SSH_PROFILES
+    @property
+    def source_path(self) -> Path:
+        """The ``dns-eyes.yaml`` this config came from, or where the portal should create one."""
+        return self._source or (data_dir() / "dns-eyes.yaml")
 
 
 # ── Loader (dns-eyes.yaml — only for serve / store / portal) ─────────
@@ -320,22 +255,14 @@ _DEFAULT_CONFIG_NAMES = ("dns-eyes.yaml", "dns-eyes.yml", ".dns-eyes.yaml")
 
 
 def find_config(start: Path | None = None) -> Path | None:
-    """Walk upward from *start* (default: cwd) looking for a config file.
-
-    Search order per directory: dns-eyes.yaml, dns-eyes.yml, .dns-eyes.yaml.
-    Returns ``None`` if nothing found within 10 levels.
-    """
-    cur = (start or Path.cwd()).resolve()
-    for _ in range(10):
-        for name in _DEFAULT_CONFIG_NAMES:
-            p = cur / name
-            if p.is_file():
-                return p
-        parent = cur.parent
-        if parent == cur:
-            break
-        cur = parent
-    return None
+    """Return the first of dns-eyes.yaml, dns-eyes.yml, .dns-eyes.yaml in *start*
+    (default: cwd), then ``<data_dir>/dns-eyes.yaml``; ``None`` if neither exists."""
+    cur = start or Path.cwd()
+    for name in _DEFAULT_CONFIG_NAMES:
+        if (cur / name).is_file():
+            return cur / name
+    fallback = data_dir() / "dns-eyes.yaml"
+    return fallback if fallback.is_file() else None
 
 
 def load_config(
@@ -343,13 +270,14 @@ def load_config(
     *,
     auto_discover: bool = True,
 ) -> DnsEyesConfig:
-    """Load the unified dns-eyes configuration.
+    """Load the dns-eyes configuration.
 
     Resolution order:
     1. Explicit *path* argument.
     2. ``DNS_EYES_CONFIG`` environment variable.
-    3. Auto-discover by walking up from cwd (if *auto_discover* is True).
-    4. Default values (all paths relative to cwd).
+    3. ``dns-eyes.yaml`` in cwd, then ``<data_dir>/dns-eyes.yaml``
+       (if *auto_discover* is True).
+    4. Default values.
     """
     if path is None:
         env_val = os.environ.get("DNS_EYES_CONFIG", "").strip()
@@ -365,6 +293,7 @@ def load_config(
         cfg = DnsEyesConfig.model_validate(raw)
     else:
         cfg = DnsEyesConfig()
+    cfg._source = path
 
     return _apply_env_overrides(cfg)
 
@@ -390,25 +319,11 @@ def _apply_env_overrides(cfg: DnsEyesConfig) -> DnsEyesConfig:
 
 
 def open_store_from_config(cfg: DnsEyesConfig | None = None):  # noqa: ANN201
-    """Instantiate a ``StoreBackend`` from the store config section.
+    """Open the SQLite store named by the config, creating its directory."""
+    from dns_eyes.store.sqlite import SQLiteStore
 
-    The returned object provides sub-stores for runs, DC configs, users, etc.
-    Returns the appropriate backend implementation based on ``cfg.store.backend``.
-    """
     if cfg is None:
         cfg = load_config()
-
-    backend = cfg.store.backend
-
-    if backend == "sqlite":
-        from dns_eyes.store.sqlite import SQLiteStore
-
-        return SQLiteStore(cfg.store.sqlite.path)
-
-    if backend == "postgresql":
-        raise NotImplementedError("PostgreSQL backend is not yet implemented")
-
-    if backend == "mongodb":
-        raise NotImplementedError("MongoDB backend is not yet implemented")
-
-    raise ValueError(f"Unknown store backend: {backend!r}")
+    db_path = Path(cfg.store.sqlite.path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return SQLiteStore(db_path)

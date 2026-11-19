@@ -1,183 +1,107 @@
-# =============================================================================
-# DC 验证矩阵：每个 DC 下 ns / ens 启用哪些 feature（与 mop.md / FEATURES.md 对应）
-# =============================================================================
+# verify.yaml — reference. dns-eyes creates a minimal copy in its data
+# directory on first start; edit it in the portal under Admin → Config.
 #
-# --- defaults（全局继承）---
-#   defaults.probe_region：未在 role 上写 probe_region 时使用。与 ssh_profiles.yaml → probe.regions 配合。
-#     - region 名（如 nam）：该 region 下**所有 DC 槽位**的 probe 并集
-#     - all：probe.regions 整棵树里全部 probe
-#     - 精确 DC 键（如 dfw14）：所有 region 里名为该键的槽位
-#     - yul/dfw 或 yul,dfw：按 DC 键**前缀**匹配（除非每个 token 都是 region 名 → 多 region 并集）
-#     - 列表 [nam, eu]：每项展开后并集
-#   defaults.roles.<ns|ens>：与 dcs.<dc>.roles.<ns|ens> 合并；DC 可只写 instance_overrides 等同名键的增量
-#   继承默认 role 时：`dcs.<dc>: { roles: { <<: *default_roles } }`；勿写 `dcs.<dc>: { <<: *default_roles }`（会把 ns/ens 摊到 DC 顶层，`roles` 为空 → 无 probe/实例）。
+# Day to day, DCs, roles, anycast VIPs and checks are managed in the portal
+# (Admin → DC Sites, Check Policy) and stored in the database. This file holds
+# run defaults, and DCs listed under "dcs" are imported on first start and by
+# Admin → Config → Reseed.
 #
-# --- 实例数据来源（优先级）---
-#   1) dc/<dc>/compute.yaml 中的 instances（若文件不存在则视为 instances: []，可全靠 overrides）
-#   2) 本文件 roles.<ns|ens>.instance_overrides：按 instance_name 合并或**新增** lab 机器
+# ── probe_region: which probes test a DC ─────────────────────────────────────
+#   all            every probe
+#   nam            every probe in that region (see ssh_profiles.yaml / Probes page)
+#   dfw14          probes under that DC key in any region
+#   yul,dfw        probes whose DC key starts with one of the prefixes
+#   [nam, eu]      union of the entries
 #
-# --- anycast 与 probe_dig_resolver_tcp ---
-#   roles.<ns|ens>.anycast: 字符串或 **IPv4 / IPv6 列表**（旧键 anycast_ipv4 仍兼容）。多个 VIP 时与 resolver 查询做笛卡尔积。
-#   未设置 anycast 时：对该 role 下**所有**实例的 allowed_address_pairs 合并去重（NS/ENS 各自独立），按 IPv4/IPv6 分族。
-#   probe_dig_resolver_tcp：默认 resolver_queries 对 v4、v6 anycast 共用；若需区分，可写 resolver_queries_ipv4 / resolver_queries_ipv6。
-#   dig 命令对 v4/v6 使用 -4 / -6 与 dig @<addr>。
+# ── Instances ─────────────────────────────────────────────────────────────────
+#   1) DC records in the portal, or dc/<dc>/compute.yaml when dc_root is set
+#   2) dcs.<dc>.roles.<ns|ens>.instance_overrides — merged by instance_name, or added
 #
-# --- options ---
-#   probe_dig_resolver_tcp：resolver_queries（共用）；可选 resolver_queries_ipv4、resolver_queries_ipv6。
-#   probe_dig_instance_fqdn：对当前 role 下实例名构造 FQDN（全小写），在 probe 上对 role.anycast 做 TCP dig +short +vc。
-#     FQDN 构造优先级：instance_fqdn_override（精确匹配） > instance_fqdn_template（模板） > 默认 <instance>.<dc>.<suffix>。
-#     可选 instance_fqdn_enabled、instance_fqdn_domain_suffix、instance_fqdn_template、instance_fqdn_override、
-#     instance_fqdn_include_instances、instance_fqdn_exclude_instances。
-#   probe_dig_instance_dns_service：dig @<instance>.<dc>.<suffix> 与 probe_dig_resolver_tcp 相同的 resolver_queries（+vc）。
-#     例如 NS 角色、dc=dfw14、实例 NS101 → dig @service.example.com service.example.com +vc（service.example.com 来自同 role 的 resolver_queries）。
-#     实例过滤（与 compute 中 instance_name 一致，大小写不敏感）：
-#       • instance_dns_service_include_instances — 仅对这些实例跑（白名单）；省略 = 当前 role 全部实例。
-#       • instance_dns_service_exclude_instances — 排除这些实例（黑名单）；先判 exclude，再判 include。
-#       • 若未写上述两项，则回退到 instance_fqdn_include_instances / instance_fqdn_exclude_instances（与 probe_dig_instance_fqdn 共用）。
-#     若同时写了 dns_service 与 instance_fqdn 的 include/exclude，本 feature 只读 instance_dns_service_*。
-#   dcs.<dc>.options：DC 级 options，与每个 role 的 options 合并（**同一 feature 下 role 键覆盖 DC**）。
-#     例如整 DC 关闭 per-instance FQDN：dcs.<dc>: { options: { probe_dig_instance_fqdn: { instance_fqdn_enabled: false } } }
+# ── Anycast ───────────────────────────────────────────────────────────────────
+#   roles.<role>.anycast is one address or a list (IPv4 and IPv6). Each VIP is
+#   queried with every resolver query. Without it, the instances'
+#   allowed_address_pairs are used.
 #
-# --- output（报告）---
-#   可写在 defaults.output 或根级 output:；根级覆盖 defaults。directory 为目录路径；formats 如 [html, json, yaml]。
-#   detail_max_chars：子检 detail / 部分 feature 消息写入报告前的最大字符数，默认 500；0 表示不截断（慎用）。
-#
-# --- dc_root（跨仓库 DC 数据）---
-#   dc_root：当 dc/ 目录不在本仓库时，直接指向外部仓库的 dc/ 目录路径。
-#   优先级：CLI --dc-root > 环境变量 VERIFICATION_DC_ROOT > YAML dc_root:；
-#   未设置时退回至 --repo-root 或自动向上搜索 dc/ 目录（兼容旧行为）。
-#   示例：dc_root: /path/to/infoblox-dc-config/dc
-#
-# --- probe 并发 ---
-#   defaults.probe_concurrency：probe 类 feature（hostname.bind / resolver TCP / instance_fqdn / instance_dns_service）在**不同 probe 主机之间**的
-#   最大并行数，默认 1（完全串行）。根级 probe_concurrency 覆盖 defaults。环境变量 VERIFICATION_PROBE_CONCURRENCY
-#   优先于 YAML（便于 CI 临时调大）。单台 probe 内部仍串行（anycast × 查询顺序不变）。
-#
-# =============================================================================
+# ── Check options ─────────────────────────────────────────────────────────────
+#   probe_dig_resolver_tcp       resolver_queries (or _ipv4 / _ipv6 variants);
+#                                an entry can be {query: ..., anycast: ...} to
+#                                target one VIP
+#   probe_dig_hostname_bind      hostname_bind_samples, hostname_bind_min_distinct
+#                                (default 2 = expect ECMP across instances)
+#   probe_dig_instance_fqdn      dig each instance FQDN on the anycast VIP;
+#                                FQDN = instance_fqdn_override >
+#                                instance_fqdn_template ("{name}.{dc}.{suffix}") >
+#                                <instance>.<dc>.<instance_fqdn_domain_suffix>
+#   probe_dig_instance_dns_service
+#                                run resolver_queries against each instance FQDN;
+#                                filter with instance_dns_service_include_instances /
+#                                _exclude_instances (exclude wins)
+#   dcs.<dc>.options merge into every role; role options win.
 
 defaults:
-  probe_region: nam
-  # probe_concurrency: 8
-  roles:
-    ns:
-      features:
-        - infoblox_bgp
-        - infoblox_bfd
-        - infoblox_status
-        - probe_dig_hostname_bind
-        - probe_dig_resolver_tcp
-        # - probe_dig_instance_fqdn
-        # - probe_dig_instance_dns_service
-      # NS anycast（与 ens 区分）；多 VIP 则与 resolver_queries 组合
-      # anycast:
-      #   - 192.0.2.10
-      #   - 2001:db8::8
-      options:
-        probe_dig_hostname_bind:
-          hostname_bind_samples: 8
-          # 单共享 anycast + 多实例时至少要有多少个不同的 hostname.bind（默认 2 = ECMP）。
-          # ENS 若 anycast 与节点 1:1、同一 VIP 上不会轮换出多种应答，可设为 1。
-          # hostname_bind_min_distinct: 1
-        probe_dig_resolver_tcp:
-          resolver_queries:
-            - example.com
-            - google.com
-            - "-x 192.0.2.10"
-            - corp.example.com
-        # probe_dig_instance_fqdn:
-        #   instance_fqdn_enabled: true
-        #   instance_fqdn_domain_suffix: example.com
-        #   # instance_fqdn_include_instances: [NS101, NS102]  # 仅测这些；省略则当前 role 全部实例
-        #   # instance_fqdn_exclude_instances: [ENS202]
-        #
-        #   # --- FQDN 构造规则（优先级：override > template > 默认 <name>.<dc>.<suffix>）---
-        #   # 适用于 probe_dig_instance_fqdn 和 probe_dig_instance_dns_service（两者共用 instance_fqdn()）。
-        #
-        #   # template：使用 {name}、{dc}、{suffix} 占位符自定义 FQDN 格式。
-        #   # 例：lab DC 的 FQDN 不含 DC 名 → service.example.com
-        #   # instance_fqdn_template: "{name}.service.example.com"
-        #
-        #   # override：按 instance_name（不区分大小写）直接指定完整 FQDN。
-        #   # instance_fqdn_override:
-        #   #   NS101: service.example.com
-        #   #   NS102: service.example.com
-        #
-        #   # 组合使用：template 作为默认格式，override 为个别实例覆盖。
-        #   # instance_fqdn_template: "{name}.service.example.com"
-        #   # instance_fqdn_override:
-        #   #   NS102: service.example.com
-        #
-        # --- probe_dig_instance_dns_service 示例（启用时在 features 中加上 - probe_dig_instance_dns_service）---
-        # 与 probe_dig_resolver_tcp 共用本段上面的 resolver_queries；dig 形如 @ns101.<dc>.example.com <query> +vc
-        #
-        # 例 1：只测两台 NS（白名单）
-        # probe_dig_instance_dns_service:
-        #   instance_dns_service_include_instances: [NS101, NS102]
-        #
-        # 例 2：测除 NS102 外的所有 NS（黑名单）
-        # probe_dig_instance_dns_service:
-        #   instance_dns_service_exclude_instances: [NS102]
-        #
-        # 例 3：白名单两台，但其中一台再从黑名单去掉（先 exclude 再 include → 最终仅 NS101）
-        # probe_dig_instance_dns_service:
-        #   instance_dns_service_include_instances: [NS101, NS102]
-        #   instance_dns_service_exclude_instances: [NS102]
-        #
-        # 例 4：关闭本 feature（仍可在 features 里列出，运行时会 skipped）
-        # probe_dig_instance_dns_service:
-        #   instance_dns_service_enabled: false
-        #
-        # 例 5：不写 instance_dns_service_*，沿用 probe_dig_instance_fqdn 的实例过滤（两处 feature 共用一份名单）
-        # probe_dig_instance_fqdn:
-        #   instance_fqdn_include_instances: [NS101]
-        # probe_dig_instance_dns_service: {}
-    ens:
-      features:
-        - infoblox_bgp
-        - infoblox_bfd
-        - infoblox_status
-        - probe_dig_hostname_bind
-        - probe_dig_resolver_tcp
-        # - probe_dig_instance_fqdn
-        # - probe_dig_instance_dns_service
-      # ENS anycast（可与 ns 不同）
-      # anycast:
-      #   - 192.0.2.10
-      options:
-        probe_dig_hostname_bind:
-          hostname_bind_samples: 8
-          # hostname_bind_min_distinct: 1
-        probe_dig_resolver_tcp:
-          resolver_queries:
-            - "-x 192.0.2.10 +short"
-            # 仅命中部分 VIP：dict；无 anycast 则所有 VIP 都 dig
-            - query: "service.example.com +short"
-              anycast: "198.51.100.2"
-            # anycast: ["198.51.100.2", "198.51.100.3"]
-        # ENS 上 probe_dig_instance_dns_service 示例：只测 ENS201、ENS202 中的前者
-        # probe_dig_instance_dns_service:
-        #   instance_dns_service_include_instances: [ENS201]
+  probe_region: all
+  probe_concurrency: 5            # parallel probe hosts per check
+  output:
+    directory: data/reports/src
+    formats: [html, yaml]
+    detail_max_chars: 500         # 0 = never truncate check details
+
+templates:
+  default:                        # becomes the "default" check template
+    roles:
+      ns:
+        features:
+          - infoblox_status
+          - infoblox_bgp
+          - infoblox_bfd
+          - probe_dig_hostname_bind
+          - probe_dig_resolver_tcp
+          # - probe_dig_instance_fqdn
+          # - probe_dig_instance_dns_service
+        anycast:
+          - 192.0.2.53
+          - 2001:db8::53
+        options:
+          probe_dig_hostname_bind:
+            hostname_bind_samples: 8
+          probe_dig_resolver_tcp:
+            resolver_queries:
+              - example.com
+              - "-x 192.0.2.53"
+          # probe_dig_instance_fqdn:
+          #   instance_fqdn_domain_suffix: example.com
+          #   instance_fqdn_override:
+          #     NS101: ns101.example.com
+      ens:
+        features:
+          - infoblox_status
+          - infoblox_bgp
+          - infoblox_bfd
+          - probe_dig_hostname_bind
+          - probe_dig_resolver_tcp
+        anycast:
+          - 198.51.100.53
+        options:
+          probe_dig_hostname_bind:
+            hostname_bind_samples: 8
+            hostname_bind_min_distinct: 1   # one node per VIP: no rotation expected
+          probe_dig_resolver_tcp:
+            resolver_queries:
+              - "service.example.com +short"
+
+# dc_root: /path/to/dc            # read instances from dc/<dc>/compute.yaml
 
 dcs:
-  dfwl2:
+  lab1:
+    template: default
     roles:
       ns:
         instance_overrides:
           - instance_name: NS101
-            management_ip: 192.0.2.10
+            management_ip: 192.0.2.11
           - instance_name: NS102
-            management_ip: 192.0.2.10
+            management_ip: 192.0.2.12
       ens:
         instance_overrides:
           - instance_name: ENS201
-            management_ip: 192.0.2.10
-          - instance_name: ENS202
-            management_ip: 192.0.2.10
-
-# 可选：报告文件（未写 formats 时默认为 html + json，便于浏览器查看）
-# output:
-#   directory: ./src/reports
-#   # 可选：门户索引单独写在仓库根 reports/，避免与 HTML 报告混在同一目录（GitHub Pages 用根 reports/）
-#   # readiness_portal_directory: ./reports
-#   formats: [html, json, yaml]
-#   detail_max_chars: 500
+            management_ip: 192.0.2.21

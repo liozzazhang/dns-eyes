@@ -84,13 +84,10 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         )
 
         verify_path = Path(app_cfg.verification.config)
-        if not verify_path.is_file():
-            raise HTTPException(status_code=500, detail=f"verify.yaml not found: {verify_path}")
-
-        raw = load_verify_yaml(verify_path)
-        defaults = raw.get("defaults", {})
+        raw = load_verify_yaml(verify_path) if verify_path.is_file() else {}
+        defaults = raw.get("defaults") or {}
         named_templates = _extract_named_templates(raw, defaults)
-        dcs_section = raw.get("dcs", {})
+        dcs_section = raw.get("dcs") or {}
         if not isinstance(dcs_section, dict):
             raise HTTPException(status_code=500, detail="No DCs section in verify.yaml")
 
@@ -343,7 +340,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
 
         ``overwrite=true``: full replacement (only dc_id and created_at kept).
         """
-        from dns_eyes.config.dc_seed import _build_dc_record
+        from dns_eyes.config.dc_seed import _build_dc_record, role_overrides_from_verify
 
         _raw, defaults, named_templates, dcs_section, repo_root = _load_verify()
 
@@ -381,6 +378,7 @@ def _make_router(get_store, get_token, *, app_cfg=None, dc_source: DCSourceServi
         elif existing:
             rec.dc_id = existing.dc_id
             rec.created_at = existing.created_at
+        rec.metadata.setdefault("_role_overrides", role_overrides_from_verify(dc_data))
 
         source: dict[str, Any] = snapshot.provenance(dc_name) if snapshot is not None else local_provenance(repo_root)
         rec.metadata["compute_source"] = source

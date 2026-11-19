@@ -5,7 +5,7 @@ Two entry points:
 * :func:`ensure_all_dcs` — import **every** DC when the store is empty
   (first-run bootstrap).
 * :func:`ensure_dc` — import a **single** missing DC on demand
-  (e.g. ``dns-eyes verify --dc xxx`` when *xxx* is not yet in the store).
+  (e.g. a verification run for a DC that is not yet in the store).
 
 Both are idempotent: existing DC records are never overwritten.
 
@@ -321,6 +321,25 @@ def backfill_dc_probes(
     return count
 
 
+def role_overrides_from_verify(dc_data: Any) -> dict[str, dict[str, bool]]:
+    """Role fields a verify.yaml DC entry sets itself, so its template must not replace them."""
+    dc_roles_raw = (dc_data.get("roles") if isinstance(dc_data, dict) else None) or {}
+    role_overrides: dict[str, dict[str, bool]] = {}
+    for role_name, role_data in (dc_roles_raw if isinstance(dc_roles_raw, dict) else {}).items():
+        if not isinstance(role_data, dict):
+            continue
+        ovr: dict[str, bool] = {}
+        if "features" in role_data:
+            ovr["checks"] = True
+        if "anycast" in role_data or "anycast_ipv4" in role_data:
+            ovr["anycast_vips"] = True
+        if "options" in role_data:
+            ovr["options"] = True
+        if ovr:
+            role_overrides[str(role_name)] = ovr
+    return role_overrides
+
+
 def backfill_role_overrides(
     store: StoreBase,
     verify_yaml_path: Path,
@@ -347,25 +366,7 @@ def backfill_role_overrides(
             continue
         if "_role_overrides" in dc.metadata:
             continue
-        if not isinstance(dc_data, dict):
-            dc_data = {}
-
-        dc_roles_raw = dc_data.get("roles") or {}
-        role_overrides: dict[str, dict[str, bool]] = {}
-        for role_name, role_data in (dc_roles_raw if isinstance(dc_roles_raw, dict) else {}).items():
-            if not isinstance(role_data, dict):
-                continue
-            ovr: dict[str, bool] = {}
-            if "features" in role_data:
-                ovr["checks"] = True
-            if "anycast" in role_data or "anycast_ipv4" in role_data:
-                ovr["anycast_vips"] = True
-            if "options" in role_data:
-                ovr["options"] = True
-            if ovr:
-                role_overrides[role_name] = ovr
-
-        dc.metadata["_role_overrides"] = role_overrides
+        dc.metadata["_role_overrides"] = role_overrides_from_verify(dc_data)
         store.dcs.save_dc(dc)
         count += 1
 

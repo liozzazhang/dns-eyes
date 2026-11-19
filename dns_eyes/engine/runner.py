@@ -53,6 +53,8 @@ def _apply_db_probe_hosts(
     have their (encrypted) SSH key decrypted and recorded in
     ``probe_prof.key_secret_files`` so ``run_probe_ssh`` can authenticate with
     that key.  Without a resolver those probes fall back to ambient key auth.
+    Likewise a ``password_secret_ref`` is resolved into
+    ``probe_prof.host_passwords``.
     """
     if store is None or not hasattr(store, "probes"):
         return
@@ -78,6 +80,15 @@ def _apply_db_probe_hosts(
                 log.debug("key_secret_ref %r resolution failed for %s", key_ref, p.hostname, exc_info=True)
             if key_text:
                 probe_prof.key_secret_files[p.hostname] = key_text
+        pw_ref = (p.config or {}).get("password_secret_ref")
+        if pw_ref and secret_resolver is not None and hasattr(probe_prof, "host_passwords"):
+            try:
+                pw = secret_resolver(str(pw_ref).strip())
+            except Exception:
+                pw = None
+                log.debug("password_secret_ref %r resolution failed for %s", pw_ref, p.hostname, exc_info=True)
+            if pw:
+                probe_prof.host_passwords[p.hostname] = pw
 
     for (region, dc_name), hosts in grouped.items():
         if region not in probe_prof.regions:

@@ -204,6 +204,8 @@ def run_probe_ssh(
         elif host in getattr(probe, "key_only_hosts", set()):
             # Suppress global password for probes marked key_only in the DB.
             secret = ""
+        elif host in (getattr(probe, "host_passwords", None) or {}):
+            secret = probe.host_passwords[host]
         else:
             secret = probe.sshpass_secret()
 

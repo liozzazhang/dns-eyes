@@ -4,9 +4,7 @@ Runs as an ``asyncio`` background task alongside the HealthMonitor.
 Periodically checks which DCs are due for verification, executes
 ``run_verify_matrix_for_dc`` in a thread-pool, and persists the
 resulting ``RunRecord`` so that the HealthMonitor picks it up.
-
-The scheduler does NOT replace the CLI ``dns-eyes verify`` — both
-paths produce identical ``RunRecord`` output.
+Manual runs from the Job Console go through the same path.
 """
 
 from __future__ import annotations

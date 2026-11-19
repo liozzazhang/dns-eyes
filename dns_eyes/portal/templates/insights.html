@@ -184,7 +184,7 @@
       <span class="dot" style="background:var(--fail);"></span>
       <span x-text="counts.critical">0</span> Critical
     </div>
-    <div class="summary-pill" title="No verification run found for this DC yet — run: dns-eyes verify">
+    <div class="summary-pill" title="No verification run found for this DC yet — start one from the Job Console">
       <span class="dot" style="background:#6e7681;"></span>
       <span x-text="counts.unknown">0</span> Unknown
     </div>
@@ -264,7 +264,7 @@
                     healthy: 'All verify features passed (' + s.checks_passed + '/' + s.checks_total + ')',
                     degraded: 'Partial failure: ' + s.checks_passed + '/' + s.checks_total + ' features passed (>50%)',
                     critical: 'Major failure: ' + s.checks_passed + '/' + s.checks_total + ' features passed (≤50%)',
-                    unknown: 'No verification run found — run: dns-eyes verify',
+                    unknown: 'No verification run found — start one from the Job Console',
                     disabled: 'DC is disabled in configuration'
                   })[s.health] || s.health"
                   @click="window.location='/portal/check-results'"

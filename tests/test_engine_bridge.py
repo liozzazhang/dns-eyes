@@ -62,35 +62,6 @@ def test_format_preflight_table():
     assert "FAIL" in table
 
 
-def test_aggregator_functions():
-    from dns_eyes.engine.aggregator import (
-        aggregate_dc_status,
-        aggregate_feature_status,
-        aggregate_global_status,
-        aggregate_role_status,
-        count_by_status,
-    )
-
-    assert aggregate_feature_status([]) == "failure"
-    assert aggregate_feature_status([{"status": "success"}]) == "success"
-    assert aggregate_feature_status([{"status": "success"}, {"status": "failure"}]) == "failure"
-    assert aggregate_feature_status([{"status": "skipped"}, {"status": "skipped"}]) == "skipped"
-
-    assert aggregate_role_status({}) == "failure"
-    assert aggregate_role_status({"bgp": {"status": "success"}}) == "success"
-    assert aggregate_role_status({"bgp": {"status": "success"}, "bfd": {"status": "failure"}}) == "failure"
-
-    assert aggregate_dc_status({}) == "failure"
-    assert aggregate_dc_status({"ns": {"status": "success"}}) == "success"
-
-    assert aggregate_global_status({}) == "failure"
-    assert aggregate_global_status({"dfw14": {"status": "success"}}) == "success"
-
-    counts = count_by_status([{"status": "success"}, {"status": "failure"}, {"status": "success"}])
-    assert counts["success"] == 2
-    assert counts["failure"] == 1
-
-
 def test_report_export_importable():
     from dns_eyes.report.report_export import export_report
 

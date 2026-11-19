@@ -58,7 +58,7 @@ help:
 	@echo "  make deploy          Full pipeline: tag v$(VERSION) -> build -> push -> Ansible -> health"
 	@echo "  make release         Tag + build + push, no deploy"
 	@echo "  make deploy-only     Ansible only, reusing the pushed image (no tagging)"
-	@echo "  make deploy-secrets  Bootstrap deploy/secrets from local config (~/.docker, config/)"
+	@echo "  make deploy-secrets  Bootstrap deploy/secrets (.env, ~/.docker/config.json)"
 	@echo "  make build           Build $(IMAGE)"
 	@echo "  make push            Build and push $(IMAGE)"
 	@echo "  make deploy-check    Ansible syntax check"
@@ -85,7 +85,6 @@ deploy-only: deploy-secrets
 
 deploy-secrets:
 	@python3 scripts/bootstrap_deploy_secrets.py
-	@python3 scripts/sync_deploy_secret_files.py
 	@if [ ! -f deploy/secrets/docker-config.json ]; then \
 		if [ -f "$(DOCKER_CFG)" ]; then \
 			cp "$(DOCKER_CFG)" deploy/secrets/docker-config.json; \

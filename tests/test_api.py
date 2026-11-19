@@ -36,7 +36,7 @@ def cfg(tmp_path) -> DnsEyesConfig:
     return DnsEyesConfig.model_validate(
         {
             "store": {"backend": "sqlite", "sqlite": {"path": str(db)}},
-            "portal": {"enabled": True, "auto_seed": False, "secret_key": "test-secret-key-for-unit-tests-only"},
+            "portal": {"auto_seed": False, "secret_key": "test-secret-key-for-unit-tests-only"},
             "auth": {"admin_email": "admin@test.com", "allow_registration": True},
         }
     )

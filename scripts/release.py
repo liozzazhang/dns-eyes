@@ -48,6 +48,7 @@ class ReleaseError(RuntimeError):
 
 # ── shell helpers ────────────────────────────────────────────────────────────
 
+
 def _run(cmd: list[str], *, env: dict[str, str] | None = None) -> None:
     print(f"\n+ {' '.join(cmd)}", flush=True)
     proc = subprocess.run(cmd, cwd=ROOT, env=env, text=True, check=False)
@@ -61,6 +62,7 @@ def _capture(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 # ── version ──────────────────────────────────────────────────────────────────
 
+
 def _read_version() -> str:
     proc = _capture([sys.executable, str(ROOT / "scripts" / "read_version.py")])
     if proc.returncode != 0:
@@ -72,6 +74,7 @@ def _read_version() -> str:
 
 
 # ── git ──────────────────────────────────────────────────────────────────────
+
 
 def _git_dirty_files() -> list[str]:
     proc = _capture(["git", "status", "--porcelain"])
@@ -169,6 +172,7 @@ class TagGuard:
 
 # ── phases ───────────────────────────────────────────────────────────────────
 
+
 def _preflight(args: argparse.Namespace, guard: TagGuard) -> None:
     # A dirty tree only matters when we are about to attach a tag to it.
     if not args.skip_tag:
@@ -186,15 +190,9 @@ def _preflight(args: argparse.Namespace, guard: TagGuard) -> None:
 
     if args.deploy:
         secrets = Path(args.secrets_dir)
-        missing = [
-            str(p)
-            for p in (secrets / ".env", secrets / "docker-config.json")
-            if not p.is_file()
-        ]
+        missing = [str(p) for p in (secrets / ".env", secrets / "docker-config.json") if not p.is_file()]
         if missing:
-            raise ReleaseError(
-                "missing deploy secrets: " + ", ".join(missing) + "\nRun: make deploy-secrets"
-            )
+            raise ReleaseError("missing deploy secrets: " + ", ".join(missing) + "\nRun: make deploy-secrets")
 
 
 def _build(args: argparse.Namespace, version: str, image: str) -> None:
@@ -257,6 +255,7 @@ def _verify(url: str, *, attempts: int = 10, delay: float = 5.0) -> None:
 
 # ── main ─────────────────────────────────────────────────────────────────────
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", default="registry.example.com")
@@ -274,8 +273,7 @@ def main() -> int:
     parser.add_argument(
         "--verify-url",
         default="",
-        help="Extra health check from this machine after deploy (the playbook always "
-        "checks on the target host itself)",
+        help="Extra health check from this machine after deploy (the playbook always checks on the target host itself)",
     )
     parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args()

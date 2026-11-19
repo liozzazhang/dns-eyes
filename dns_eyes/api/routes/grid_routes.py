@@ -71,7 +71,7 @@ def _make_router(get_store, get_token, *, app_cfg=None):
         if snap is None:
             if snapshot_id:
                 raise HTTPException(status_code=404, detail=f"Grid snapshot not found: {snapshot_id}")
-            raise HTTPException(status_code=404, detail="No Grid snapshot found. Run: dns-eyes grid sync")
+            raise HTTPException(status_code=404, detail="No Grid snapshot found. Click Sync on the Grid page.")
         return snap
 
     @router.get("/snapshots", response_model=list[GridSnapshotSummary])

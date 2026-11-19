@@ -83,7 +83,7 @@ def test_the_portal_serves_its_static_directory_through_it(tmp_path):
     cfg = DnsEyesConfig.model_validate(
         {
             "store": {"backend": "sqlite", "sqlite": {"path": str(tmp_path / "static.db")}},
-            "portal": {"enabled": True, "secret_key": "test-secret-key-for-static-tests"},
+            "portal": {"secret_key": "test-secret-key-for-static-tests"},
             "auth": {"admin_email": "admin@test.com"},
         }
     )

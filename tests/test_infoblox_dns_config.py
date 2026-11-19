@@ -322,8 +322,17 @@ def test_both_checks_are_infoblox_features_with_one_step_per_instance():
         assert estimate_feature_steps(feature, num_instances=3, num_probes=2, options={}, role="ns") == 3
 
 
-def test_the_default_template_checks_recursive_members_only():
-    roles = yaml.safe_load((REPO / "config" / "verify.yaml").read_text())["templates"]["default"]["roles"]
+def _starter_verify_yaml(tmp_path) -> Path:
+    from dns_eyes.config.bootstrap import starter_content
+    from dns_eyes.config.loader import DnsEyesConfig
+
+    path = tmp_path / "verify.yaml"
+    path.write_text(starter_content("verify.yaml", DnsEyesConfig()), encoding="utf-8")
+    return path
+
+
+def test_the_default_template_checks_recursive_members_only(tmp_path):
+    roles = yaml.safe_load(_starter_verify_yaml(tmp_path).read_text())["templates"]["default"]["roles"]
 
     assert {recursion.FEATURE_ID, upstream.FEATURE_ID} <= set(roles["ns"]["features"])
     assert not {recursion.FEATURE_ID, upstream.FEATURE_ID} & set(roles["ens"]["features"])
@@ -335,7 +344,7 @@ def test_reconcile_adds_the_missing_check_definitions_and_leaves_edited_ones(tmp
     from dns_eyes.store.sqlite import SQLiteStore
 
     store = SQLiteStore(str(tmp_path / "defs.db"))
-    verify_yaml = REPO / "config" / "verify.yaml"
+    verify_yaml = _starter_verify_yaml(tmp_path)
     try:
         store.checkdefs.save_check_def(CheckDefRecord(name="infoblox_status", description="edited by hand"))
         on_startup = seed_check_defs(store, verify_yaml, quiet=True)

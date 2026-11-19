@@ -1,9 +1,8 @@
 ---
 dns_eyes_image: "registry.example.com/dns-eyes:latest"
 dns_eyes_install_dir: "/opt/dns-eyes"
+# Database, generated keys, editable YAML, reports and backups.
 dns_eyes_data_dir: "{{ dns_eyes_install_dir }}/data"
-dns_eyes_backup_dir: "{{ dns_eyes_install_dir }}/backups"
-dns_eyes_reports_dir: "{{ dns_eyes_install_dir }}/reports"
 dns_eyes_port: 8080
 dns_eyes_compose_project: "dns-eyes"
 # Peers whose X-Forwarded-For/-Proto uvicorn trusts.  Required when an HTTPS

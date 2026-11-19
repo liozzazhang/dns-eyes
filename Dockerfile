@@ -67,26 +67,15 @@ WORKDIR /app
 
 # Run from /app so Path(__file__) resolves templates and static assets.
 COPY dns_eyes/          dns_eyes/
-COPY config/            config/
 COPY pyproject.toml     pyproject.toml
 COPY README.md          README.md
 
-RUN mkdir -p /app/data /app/docs/src
-
-# The example config is baked in as the default; mount your own over it:
-#   -v /path/to/dns-eyes.yaml:/app/dns-eyes.yaml:ro
-COPY dns-eyes.example.yaml /app/dns-eyes.yaml
-
-# Container-specific paths, applied by the config loader as overrides. The
-# secret key stays out of the image and is injected via $DNS_EYES_SECRET_KEY.
-ENV DNS_EYES_STORE_PATH=data/dns_eyes.db \
-    DNS_EYES_BACKUP_DIR=/app/backups
-
-# ssh_profiles.yaml contains credentials — mount it, never bake it in:
-#   -v /path/to/ssh_profiles.yaml:/app/config/ssh_profiles.yaml:ro
-# Persistent data (SQLite DB, HTML reports):
+# All state — database, generated keys, verify.yaml, ssh_profiles.yaml,
+# dns-eyes.yaml, reports, backups — is created on first start in one volume:
 #   -v dns-eyes-data:/app/data
-#   -v dns-eyes-reports:/app/docs/src
+ENV DNS_EYES_DATA_DIR=/app/data
+RUN mkdir -p /app/data
+VOLUME ["/app/data"]
 
 EXPOSE 8080
 
@@ -94,4 +83,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -fsS http://localhost:8080/health || exit 1
 
 ENTRYPOINT ["python3", "-m", "dns_eyes"]
-CMD ["serve", "--host", "0.0.0.0", "--port", "8080", "--config", "/app/dns-eyes.yaml"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8080"]

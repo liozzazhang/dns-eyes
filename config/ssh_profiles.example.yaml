@@ -1,142 +1,68 @@
-# Copy to ssh_profiles.yaml (typically gitignored). Do not commit real passwords.
+# ssh_profiles.yaml — reference. dns-eyes creates a minimal copy in its data
+# directory on first start; edit it in the portal under Admin → Config.
 #
-# =============================================================================
-# 全局：OpenSSH 配置文件
-# =============================================================================
-# 省略 ssh_config 或写 null 时，若存在 ~/.ssh/config，则自动使用：
-#   ssh -F ~/.ssh/config ...
-# 也可写绝对路径覆盖。
+# Two sections: "probe" (Linux hosts that run dig against the anycast VIPs)
+# and "infoblox" (NIOS CLI over SSH to each member's management IP).
 #
-# =============================================================================
-# 密码（Probe 与 Infoblox 规则相同，变量名请分开）
-# =============================================================================
-# 需要安装 sshpass。解析优先级（后者仅在前者未得到非空口令时生效）：
-#   1) password_env 指向的环境变量（若已 export 且非空）— 适合 CI/临时覆盖本地文件
-#   2) password — 直接写在本文件（仅本地、勿提交）
-#   3) password_file — 单行口令文件路径（首行有效）
+# ── Credentials ───────────────────────────────────────────────────────────────
+# Password authentication goes through sshpass and never appears on the ssh
+# command line. The first non-empty source wins:
+#   1) password_secret_ref  name of an entry in Admin → Secrets (recommended)
+#   2) password_env         environment variable
+#   3) password             inline (local testing only)
+#   4) password_file        first line of a file
+# Leave all four empty for key-only auth (identity_file or ssh_config).
+# Probes added in the portal can carry their own user and secret.
 #
-# 子进程仅通过 SSHPASS 传给 sshpass，不会把密码写进 ssh 命令行参数。
+# ── Common keys ───────────────────────────────────────────────────────────────
+# user               login name; null = let ssh_config decide
+# ssh_config         OpenSSH config file; null = ~/.ssh/config when present
+# identity_file      private key, like ssh -i
+# extra_ssh_options  extra -o options, e.g. StrictHostKeyChecking=accept-new
 #
-# =============================================================================
-# Probe：区域测试机（跑 dig 等）
-# =============================================================================
-# user            默认登录名；单台 host 可 { host, user } 覆盖
-# regions         region -> dc -> 主机列表（字符串或扩展对象，见下）
-# identity_file   等价 ssh -i（可与 ssh_config 同用）
-# extra_ssh_options  追加 OpenSSH -o，例如 StrictHostKeyChecking=accept-new
-#
-# ── 主机条目格式 ──────────────────────────────────────────────────────────────
-# 简写（字符串）：
-#   - hostname.example.com
-#     → probe_type=ssh，user=probe.user
-#
-# 完整对象（所有字段均可选）：
-#   - host: hostname.example.com   # 必填
-#     user: someuser               # 覆盖 probe.user
-#     type: ssh                    # 默认 ssh；写 infoblox 则按 NIOS CLI 做健康检查
-#     instance_name: NS1           # 可选标签（仅 type: infoblox 有意义）
-#
-# ── type: infoblox ────────────────────────────────────────────────────────────
-# 当 type: infoblox 时，该 host 被注册为 Infoblox Probe：
-#   - 健康检查走 NIOS CLI（show status），不走 echo ok
-#   - SSH 认证使用 infoblox 段的 profile（而非 probe 段），按 dc_name 匹配
-#   - 适合直接在 regions 里列出 Infoblox 管理口 IP，无需通过 compute.yaml 自动导入
-#
-# 示例：
-#   regions:
-#     nam:
-#       dfw14:
-#         - host: 192.0.2.10          # Infoblox NS1 管理口
-#           type: infoblox
-#           instance_name: NS1
-#         - host: 192.0.2.11          # Infoblox NS2 管理口
-#           type: infoblox
-#           instance_name: NS2
-#         - probe-dfw14.example.corp  # 普通 Linux probe（字符串，默认 ssh）
-#
-# ── 本地模式（localhost）───────────────────────────────────────────────────
-# 将 host 写为下列任意值时，dns-eyes 直接在本机执行 dig / curl 等命令，
-# 完全跳过 SSH 连接，也不需要 ControlMaster 或密码：
-#   localhost  127.0.0.1  ::1  local
-#
-# 适用场景：
-#   - 开发 / 单节点：dns-eyes 与 probe 工具安装在同一台机器
-#   - 容器化部署：容器内直接运行检查命令（无需 SSH）
-#   - 快速冒烟测试：不想配置远程跳板机时直接本地验证
-#
-# 示例：
-#   regions:
-#     local:
-#       dfw14:
-#         - localhost
-#
+# Without a password, ssh runs with BatchMode=yes: a host missing from
+# known_hosts fails with "Host key verification failed" unless you add
+# StrictHostKeyChecking=accept-new.
+
 probe:
   user: null
   ssh_config: null
   identity_file: null
-  password_env: null
-  password: null
-  password_file: null
-  extra_ssh_options: []
+  password_secret_ref: null       # e.g. PROBE_SSH_PASSWORD
+  extra_ssh_options:
+    - StrictHostKeyChecking=accept-new
 
+  # Optional static probes: region → DC key → hosts. Probes managed in the
+  # portal (Probes page) are merged in on every run.
+  # A host is a string or an object:
+  #   - host: probe-1.example.com    # required
+  #     user: someuser               # overrides probe.user
+  #     type: infoblox               # health-check it with the NIOS CLI instead of "echo ok"
+  #     instance_name: NS1
+  # localhost / 127.0.0.1 run the commands on the dns-eyes host itself, no SSH.
   regions:
     nam:
       dfw14:
-        - replace-probe-nam-dfw14-a.example.corp
-    apac:
-      dfw14:
-        - replace-probe-apac-dfw14.example.corp
+        - probe-nam-dfw14.example.com
     eu:
       default:
-        - replace-probe-eu-shared.example.corp
-    # 本地模式示例（取消注释即可）：
+        - probe-eu.example.com
     # local:
     #   default:
     #     - localhost
 
-# =============================================================================
-# Infoblox：vNIOS 管理口 SSH（NIOS CLI：show bgp 等）
-# =============================================================================
-# 目标地址不由本文件填写，脚本从 dc/<dc>/compute.yaml 的 port_management.fixed_ips 读取。
-#
-# user            vNIOS SSH 用户名（常见为 admin，以你们环境为准）
-# ssh_config      同 Probe；默认 ~/.ssh/config（若存在）
-# identity_file   管理口 SSH 私钥，等价 ssh -i
-# proxy_jump      仅 Infoblox 路径生效，例如堡垒机： user@bastion.example.com
-#                 （Probe 不走此字段；探针跳板写在 probe 的 ssh_config 里）
-# password_env / password / password_file
-#                 与 Probe 相同的三级口令解析；与 Probe 建议使用不同 password_env 名，
-#                 避免探针与设备共用同一环境变量。
-#
-# 与 Probe 的差异：无 regions；连接的是设备管理 IP，不是 anycast / LAN 业务地址。
-#
-# 结构（推荐）：infoblox.default = 全局默认；与 default 同级的 dfw14、dfwl2 等 = 按 DC 覆盖（与 verify.yaml 的 dcs 键一致）。
-# 旧版仍支持：连接键全在 infoblox 顶层 + 可选 infoblox.dcs: { dc: { ... } }。
-#
-# extra_ssh_options   追加 OpenSSH -o（与 deployment 仓库 libs/add_linux.py 中跳板机 + ssh admin@ 思路一致；
-#                     本工具用 sshpass 非交互；proxy_jump 对应跳板）。可抑制 PQC 警告噪声等。
-#
-# ~/.ssh/config 已配 Jump/IdentityFile 仍连不上时常见原因：
-#   - 脚本使用 ssh user@<管理口 IP>；Host 段须能匹配该 IP（如 Host 10.0.0.*），仅「别名 Host」不匹配裸 IP，Jump/Identity 不生效。
-#   - 本文件的 infoblox.user 即 ssh 登录名；与设备或 config 里 User 不一致会 Permission denied。
-#   - 若 password / password_env / password_file 任一有值，会启用 sshpass（密码认证）；纯公钥请三项留空并保证 BatchMode 下可登录。
-#   - 终端里习惯「ssh 10.x.x.x」不写用户时，请用 user: null，脚本才会发 ssh 10.x.x.x（由 config 的 User 决定）；若写 user: admin，则等价 ssh admin@10.x.x.x。
-#   - 无口令时脚本用 BatchMode=yes；新主机未在 known_hosts 里会报 Host key verification failed，可先 ssh-keyscan 或按需加 extra_ssh_options（见下）。
-#
 infoblox:
+  # Member management IPs come from the DC records (or dc/<dc>/compute.yaml),
+  # not from this file.
   default:
     user: admin
     ssh_config: null
     identity_file: null
-    proxy_jump: null
-    password_env: null
-    password: null
-    password_file: null
-    extra_ssh_options: []
-  # 例：按 DC 覆盖 default（键名与 verify.yaml 的 dcs 一致）
+    proxy_jump: null                # bastion for Infoblox only, e.g. user@bastion.example.com
+    password_secret_ref: INFOBLOX_SSH_PASSWORD
+    extra_ssh_options:
+      - StrictHostKeyChecking=accept-new
+  # Per-DC overrides sit next to "default", keyed by DC name:
   # dfw14:
-  #   user: admin4sh
   #   proxy_jump: user@bastion-dfw.example.com
-  #   password_env: VERIFICATION_INFOBLOX_SSH_PASSWORD_DFW04
-  # dfwl2:
-  #   user: admin
+  #   password_secret_ref: INFOBLOX_SSH_PASSWORD_DFW14

@@ -4,11 +4,31 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+SecretResolver = Callable[[str], str | None]
+
+_secret_resolver: SecretResolver | None = None
+
+
+def set_secret_resolver(resolver: SecretResolver | None) -> None:
+    """Install the lookup used for ``password_secret_ref`` (portal Admin → Secrets)."""
+    global _secret_resolver  # noqa: PLW0603
+    _secret_resolver = resolver
+
+
+def resolve_secret_ref(ref: str | None) -> str | None:
+    if not ref or _secret_resolver is None:
+        return None
+    try:
+        return _secret_resolver(str(ref).strip()) or None
+    except Exception:
+        return None
 
 
 def _path_or_none(v: Any) -> Path | None:
@@ -27,13 +47,18 @@ def resolve_sshpass_secret(
     password_env: str | None,
     password: str | None,
     password_file: Path | None,
+    secret_ref: str | None = None,
 ) -> str | None:
     """Password for non-interactive SSH (``sshpass -e``), priority:
 
+    0. Portal secret named by ``secret_ref`` (``password_secret_ref``), when a resolver is installed.
     1. Environment variable named by ``password_env``, if set and non-empty (overrides file/YAML).
     2. Inline ``password`` from YAML (local ``ssh_profiles.yaml``, not committed).
     3. First line (strip) from ``password_file`` if the path exists.
     """
+    from_ref = resolve_secret_ref(secret_ref)
+    if from_ref:
+        return from_ref
     if password_env:
         ev = os.environ.get(password_env)
         if ev:
@@ -170,6 +195,10 @@ class ProbeSSHProfile:
     # available.  The key is materialised to an ephemeral 0600 file only at
     # connect time (see ``run_probe_ssh``) — plaintext never persists on disk.
     key_secret_files: dict[str, str] = field(default_factory=dict)
+    # Hosts whose DB probe record names a ``password_secret_ref``; maps
+    # hostname → resolved password.  Populated at runtime like the above.
+    host_passwords: dict[str, str] = field(default_factory=dict)
+    password_secret_ref: str | None = None
 
     @classmethod
     def from_project_doc(cls, doc: dict[str, Any]) -> ProbeSSHProfile:
@@ -197,6 +226,7 @@ class ProbeSSHProfile:
             extra_ssh_options=tuple(str(x) for x in (sec.get("extra_ssh_options") or []) if x),
             regions=regions,
             secrets=_load_secrets_section(doc),
+            password_secret_ref=_str_or_none(sec.get("password_secret_ref")),
         )
 
     def secret_for_ref(self, ref: str | None) -> str | None:
@@ -394,7 +424,7 @@ class ProbeSSHProfile:
         raise ValueError(f"probe_region must be str or list, got {type(spec).__name__}")
 
     def sshpass_secret(self) -> str | None:
-        return resolve_sshpass_secret(self.password_env, self.password, self.password_file)
+        return resolve_sshpass_secret(self.password_env, self.password, self.password_file, self.password_secret_ref)
 
 
 def _merge_infoblox_dc_overlay(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
@@ -426,6 +456,7 @@ class InfobloxSSHProfile:
     password: str | None
     password_file: Path | None
     extra_ssh_options: tuple[str, ...]
+    password_secret_ref: str | None = None
 
     @classmethod
     def from_section(cls, sec: dict[str, Any]) -> InfobloxSSHProfile:
@@ -441,6 +472,7 @@ class InfobloxSSHProfile:
             password=_str_or_none(sec.get("password")),
             password_file=_path_or_none(sec.get("password_file")),
             extra_ssh_options=tuple(str(x) for x in (sec.get("extra_ssh_options") or []) if x),
+            password_secret_ref=_str_or_none(sec.get("password_secret_ref")),
         )
 
     @classmethod
@@ -457,7 +489,7 @@ class InfobloxSSHProfile:
         return cls.from_section(inf)
 
     def sshpass_secret(self) -> str | None:
-        return resolve_sshpass_secret(self.password_env, self.password, self.password_file)
+        return resolve_sshpass_secret(self.password_env, self.password, self.password_file, self.password_secret_ref)
 
 
 @dataclass(frozen=True)
@@ -552,11 +584,14 @@ def _infoblox_bundle_from_doc(doc: dict[str, Any]) -> InfobloxSSHProfileBundle:
     return InfobloxSSHProfileBundle(default=default_profile, by_dc=by_dc)
 
 
+def empty_ssh_profiles() -> tuple[ProbeSSHProfile, InfobloxSSHProfileBundle]:
+    """Profiles for an empty ``ssh_profiles.yaml``: no YAML probes, Infoblox defaults only."""
+    return ProbeSSHProfile.from_project_doc({}), _infoblox_bundle_from_doc({})
+
+
 def load_ssh_profiles(path: Path) -> tuple[ProbeSSHProfile, InfobloxSSHProfileBundle]:
     if not path.is_file():
-        raise FileNotFoundError(
-            f"SSH profile file not found: {path}\n  Copy config/ssh_profiles.example.yaml and edit."
-        )
+        raise FileNotFoundError(f"SSH profile file not found: {path} (dns-eyes serve creates it on first start)")
     with path.open(encoding="utf-8") as f:
         doc = yaml.safe_load(f)
     if not isinstance(doc, dict):

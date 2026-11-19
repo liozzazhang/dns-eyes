@@ -51,7 +51,6 @@ server = [
 sso = [
     "py-duo[fastapi] @ git+https://github.com/liozzazhang/py-duo.git",
 ]
-clouds = []
 
 [project.scripts]
 dns-eyes = "dns_eyes.cli.main:app"
@@ -60,7 +59,10 @@ dns-eyes = "dns_eyes.cli.main:app"
 version = {attr = "dns_eyes.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["dns_eyes*", "verification*"]
+include = ["dns_eyes*"]
+
+[tool.setuptools.package-data]
+dns_eyes = ["portal/templates/**/*", "portal/static/**/*", "report/templates/*"]
 
 [tool.ruff]
 target-version = "py311"

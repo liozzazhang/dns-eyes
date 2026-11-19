@@ -1,7 +1,6 @@
 {# SELinux relabel flag is a comma-separated mount option, not a separate field:
    correct is "/host:/ctr:ro,Z" — ":ro:Z" is rejected as "too many colons". #}
 {% set rw_opts = (':' ~ selinux_relabel_flag) if selinux_relabel_flag else '' %}
-{% set ro_opts = ':ro' ~ ((',' ~ selinux_relabel_flag) if selinux_relabel_flag else '') %}
 services:
   dns-eyes:
     image: {{ dns_eyes_image }}
@@ -24,10 +23,6 @@ services:
         max-file: "5"
     volumes:
       - "{{ dns_eyes_data_dir }}:/app/data{{ rw_opts }}"
-      - "{{ dns_eyes_backup_dir }}:/app/backups{{ rw_opts }}"
-      - "{{ dns_eyes_reports_dir }}:/app/docs/src{{ rw_opts }}"
-      - "./config/ssh_profiles.yaml:/app/config/ssh_profiles.yaml{{ ro_opts }}"
-      - "./config/.secret:/app/config/.secret{{ ro_opts }}"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
       interval: 30s

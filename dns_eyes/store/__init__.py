@@ -11,10 +11,7 @@ The store layer holds **all** persistent data:
 
 The :class:`StoreBase` facade groups them behind a single handle.
 
-Backends:
-  - ``sqlite.py``     — SQLite (default, zero-config)
-  - ``postgresql.py`` — PostgreSQL (planned)
-  - ``mongodb.py``    — MongoDB (planned)
+Backend: ``sqlite.py`` (SQLite).
 """
 
 from dns_eyes.store.base import (

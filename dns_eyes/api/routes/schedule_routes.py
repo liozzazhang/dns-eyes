@@ -92,11 +92,11 @@ def _make_router(get_store, get_token):  # noqa: ANN001
         features = body.get("features")
         queries = body.get("queries")
 
+        cfg = getattr(request.app.state, "cfg", None)
         cmd = [
             sys.executable,
             "-m",
-            "dns_eyes",
-            "probe",
+            "dns_eyes.engine.probe_run",
             "--anycast",
             anycast,
             "--region",
@@ -104,12 +104,17 @@ def _make_router(get_store, get_token):  # noqa: ANN001
             "--label",
             label,
         ]
+        if cfg is not None:
+            cmd.extend(["--ssh-profiles", str(cfg.verification.ssh_profiles)])
+            cmd.extend(["--verify-config", str(cfg.verification.config)])
+            cmd.extend(["--store-db", str(cfg.store.sqlite.path)])
+        else:
+            cmd.extend(["--ssh-profiles", "ssh_profiles.yaml"])
         if features:
             cmd.extend(["--features", features])
         if queries:
             cmd.extend(["--queries", queries])
 
-        cfg = getattr(request.app.state, "cfg", None)
         probe_timeout = cfg.portal.scheduler.probe_run_timeout if cfg is not None else 900
         logger.info(
             "trigger_probe_run: starting anycast=%s region=%s features=%s",

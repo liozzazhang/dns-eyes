@@ -55,6 +55,7 @@ from dns_eyes.api.routes.status_routes import _make_router as make_status_router
 from dns_eyes.api.routes.user_routes import _make_router as make_user_router
 from dns_eyes.api.sso import HandoffStore, build_sso_router
 from dns_eyes.api.static_files import PortalStaticFiles
+from dns_eyes.config.bootstrap import session_key_file
 from dns_eyes.config.dc_source import DCSourceError, DCSourceService
 from dns_eyes.config.loader import AuthConfig, DnsEyesConfig, load_config, open_store_from_config
 from dns_eyes.config.models import PersonalTokenRecord, UserRecord, UserRole
@@ -72,7 +73,9 @@ from dns_eyes.security import (
     default_key_file_for_config_dir,
     load_secret_box,
 )
+from dns_eyes.security.db_secrets import resolve_db_secret as _resolve_db_secret
 from dns_eyes.store.base import StoreBase
+from dns_eyes.targets.profiles import set_secret_resolver as set_ssh_secret_resolver
 
 log = logging.getLogger(__name__)
 
@@ -104,38 +107,6 @@ def _run_portal_seed(store: StoreBase, cfg: DnsEyesConfig, dc_source: DCSourceSe
             log.info("Portal auto-seed: %s", result)
     except Exception:
         log.exception("Portal auto-seed failed")
-
-
-def _resolve_db_secret(
-    store: StoreBase | None,
-    box: SecretBox | None,
-    name: str,
-) -> str | None:
-    """Decrypt the DB-stored secret *name*, or return ``None``.
-
-    Failures are deliberately quiet about the cause beyond a warning: callers
-    fall back to env vars, and secret material must never reach the log.
-    """
-    if store is None or not name:
-        return None
-    try:
-        record = store.secrets.get_secret(name)
-    except Exception:
-        log.debug("DB secret lookup failed for %r", name, exc_info=True)
-        return None
-    if record is None or not record.encrypted_blob:
-        return None
-    if box is None:
-        log.warning(
-            "DB secret %r exists but the master key is unavailable — cannot decrypt",
-            name,
-        )
-        return None
-    try:
-        return box.decrypt(record.encrypted_blob, aad=name.encode("utf-8"))
-    except Exception:
-        log.warning("DB secret %r failed to decrypt", name)
-        return None
 
 
 def _migrate_yaml_secrets(store: StoreBase, cfg: DnsEyesConfig, box: SecretBox) -> None:
@@ -285,15 +256,22 @@ def create_app(
 
     # $DNS_EYES_SECRET_KEY wins over the YAML value so containerised
     # deployments can inject the JWT signing key instead of committing it.
-    # Without either, the key is regenerated per process: tokens issued by an
-    # earlier run (or a sibling replica) fail to validate.
+    # Next comes the key file `dns-eyes serve` generates on first start.
+    # Without any of them the key is regenerated per process: tokens issued by
+    # an earlier run (or a sibling replica) fail to validate.
     secret_key = os.environ.get("DNS_EYES_SECRET_KEY", "").strip() or cfg.portal.secret_key
+    if not secret_key:
+        key_file = session_key_file(cfg)
+        try:
+            secret_key = key_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            secret_key = ""
     if not secret_key:
         secret_key = secrets.token_urlsafe(64)
         log.warning(
-            "No portal.secret_key or $DNS_EYES_SECRET_KEY set — generated an "
-            "ephemeral JWT key; sessions will not survive a restart and will "
-            "not work across replicas",
+            "No portal.secret_key, $DNS_EYES_SECRET_KEY or session key file set — "
+            "generated an ephemeral JWT key; sessions will not survive a restart "
+            "and will not work across replicas",
         )
 
     state: dict[str, StoreBase | None] = {"store": store_override}
@@ -318,21 +296,9 @@ def create_app(
         # secrets and the rest of the portal continue to work.
         #
         # Path convention: ``<config_dir>/.secret/secrets.key`` where
-        # ``config_dir`` is the directory holding ``ssh_profiles.yaml``.  The
-        # ``.secret/`` folder is auto-created with mode 0700 so operators only
-        # have to drop the key file in.
+        # ``config_dir`` is the directory holding ``ssh_profiles.yaml``;
+        # ``dns-eyes serve`` generates it on first start.
         ssh_path = Path(cfg.verification.ssh_profiles)
-        secret_dir = ssh_path.parent / ".secret"
-        try:
-            secret_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                secret_dir.chmod(0o700)
-            except OSError:
-                # Non-fatal on filesystems that ignore POSIX perms (e.g. SMB).
-                log.debug("SecretBox: cannot enforce 0700 on %s", secret_dir)
-        except OSError as e:
-            log.warning("SecretBox: cannot create %s (%s)", secret_dir, e)
-
         secret_key_file = default_key_file_for_config_dir(ssh_path.parent)
         try:
             secret_box = load_secret_box(key_file=secret_key_file)
@@ -406,6 +372,7 @@ def create_app(
         # the encrypted DB store.
         set_grid_secret_resolver(lambda name: _resolve_db_secret(state["store"], secret_box, name))
         set_gm_ssh_secret_resolver(lambda name: _resolve_db_secret(state["store"], secret_box, name))
+        set_ssh_secret_resolver(lambda name: _resolve_db_secret(state["store"], secret_box, name))
 
         dc_source.refresh_in_background()
 
@@ -568,6 +535,7 @@ def create_app(
         Path(cfg.store.sqlite.path).parent / "dc-source",
     )
     app.state.dc_source = dc_source
+    app.state.cfg = cfg
 
     app.include_router(make_run_router(get_store, get_token))
     app.include_router(make_dc_router(get_store, get_token, app_cfg=cfg, dc_source=dc_source))

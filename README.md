@@ -1,201 +1,117 @@
 # dns-eyes
 
-Verification, monitoring and a live portal for Infoblox-based anycast DNS
-deployments spread over many data centers.
+End-to-end monitoring for anycast DNS on Infoblox, across every data center,
+in one portal.
 
-dns-eyes answers one question per data center: are its resolvers healthy and
-reachable from where clients actually are? It logs in to Infoblox NIOS members
-over SSH to check BGP, BFD, service status and upstream resolution, runs `dig`
-from probe hosts in other regions against the anycast VIPs, rolls the results up
-per check, role and DC, and keeps the history in a database behind a web portal.
+For each data center, dns-eyes checks the Infoblox members themselves (BGP, BFD,
+service status, recursion and upstream settings, over the NIOS CLI) and what
+clients actually get: `dig` against every anycast VIP from probe hosts in other
+regions, including which instance answers behind each VIP. Results roll up per
+check, role and DC into a live health map with run history, latency per probe,
+and a read-only inventory of the Infoblox Grid.
 
-## Features
+![Global Insights: DC health and probe latency on a world map](docs/images/insights.png)
 
-- **Verification matrix.** `verify.yaml` defines DCs, roles (for example `ns`
-  and `ens`), anycast VIPs and the checks each role runs. A run expands into
-  DC × role × check × target and executes it with bounded concurrency.
-- **Infoblox checks** over the NIOS CLI: `infoblox_status`, `infoblox_bgp`,
-  `infoblox_bfd`, `infoblox_ping`, `infoblox_dns_recursion`,
-  `infoblox_dns_upstream_ipv4`.
-- **Probe checks** with `dig` from regional probe hosts:
-  `probe_dig_resolver_tcp`, `probe_dig_hostname_bind` (which instance answers
-  behind a VIP), `probe_dig_instance_fqdn`, `probe_dig_instance_dns_service`.
-- **DC-less probing.** Point probes at any anycast VIP without defining a DC.
-- **Infoblox Grid inventory (read-only).** Snapshots of members, zones, NS
-  groups, hardware and licenses pulled from WAPI, with per-member static
-  licenses read from the Grid Master over SSH.
-- **Reports.** Every run is stored; runs can be listed, shown and diffed, and
-  rendered as static HTML (GitHub Pages layout or store-based).
-- **Portal.** FastAPI with Jinja2, Alpine.js and HTMX; no Node build. World
-  map, per-DC dashboards, run history, verify and probe consoles, scheduled
-  verification, check results, Grid pages, and admin pages for DCs, probes,
-  check policy, encrypted secrets, users and roles, config files and backups.
-- **Access control.** Per-module RBAC (`none` / `readonly` / `admin`), local
-  accounts, and optional SAML SSO through
-  [py-duo](https://github.com/liozzazhang/py-duo) with IdP group → role mapping.
-
-## Requirements
-
-- Python 3.11+
-- `ssh`, plus `sshpass` for password authentication
-- `dig` on the probe hosts (or locally, for probes declared as `localhost`)
-
-## Install
+## Quick start
 
 ```bash
-pip install -e ".[dev]"            # CLI only
-pip install -e ".[dev,server]"     # CLI + portal
-pip install -e ".[dev,server,sso]" # + SAML SSO (needs libxmlsec1)
+git clone https://github.com/liozzazhang/dns-eyes && cd dns-eyes
+pip install ".[server]"
+dns-eyes serve
 ```
 
-## Configuration
+Open <http://localhost:8080> and log in as `admin` / `dns-eyes-admin` (change
+the password after the first login). No configuration is needed to start: on
+first start dns-eyes creates `./data/` (or `$DNS_EYES_DATA_DIR`) with the
+database, generated encryption and session keys, a default check template and
+editable `verify.yaml` and `ssh_profiles.yaml`.
 
-| File | Purpose | Template |
-|------|---------|----------|
-| `config/verify.yaml` | Verification matrix: DCs, roles, VIPs, checks, options | `config/verify.example.yaml` (annotated) |
-| `config/ssh_profiles.yaml` | Probe hosts by region and DC, SSH users and credentials for probes and Infoblox | `config/ssh_profiles.example.yaml` |
-| `dns-eyes.yaml` | Portal, store, auth, SSO, Infoblox WAPI, scheduler | `dns-eyes.example.yaml` |
+Then, all from the portal:
 
-`config/verify.yaml` in the repository is a small sample using documentation
-addresses (RFC 5737). `ssh_profiles.yaml` and `dns-eyes.yaml` are gitignored.
-`dns-eyes.yaml` is found by walking up from the working directory, or set
-`DNS_EYES_CONFIG`.
+1. **Admin → Secrets**: add SSH passwords or keys for probes and Infoblox
+   members (stored encrypted).
+2. **Probes**: register probe hosts (any Linux box with `dig`).
+3. **Admin → Config**: list your data centers under `dcs:` in `verify.yaml`
+   (anycast VIPs, Infoblox instances, check template; the file has an example),
+   then import them under **Admin → DC Sites → Add DC**. After that, edit them
+   in the portal.
+4. **DC Jobs**: run a verification, or turn on a schedule per DC.
+5. **Admin → Config**: optional settings in `dns-eyes.yaml`, such as the Grid
+   WAPI URL, SSO and TLS.
 
-### Instances (`compute.yaml`)
+Requirements: Python 3.11+, `ssh`, and `sshpass` for password logins.
 
-Per-DC instance lists (names, management IPs) come from `<dc_root>/<dc>/compute.yaml`.
-Point `defaults.dc_root` in `verify.yaml` (or `--dc-root`) at a local checkout.
-On a portal host without a checkout, configure **Admin → DC Sites →
-compute.yaml source** instead: a GitHub repository, ref and directory, plus the
-name of a portal secret holding a read-only token. The portal mirrors the YAML
-files into versioned snapshots next to the database and keeps using the last
-good snapshot if GitHub is unreachable.
+## What it checks
 
-### Secrets
+| Check | Runs on | Verifies |
+|-------|---------|----------|
+| `infoblox_status`, `infoblox_bgp`, `infoblox_bfd` | each member, NIOS CLI | services up, BGP sessions established (IPv4 and IPv6), BFD peers up |
+| `infoblox_ping` | each member | reachability of an upstream target |
+| `infoblox_dns_recursion`, `infoblox_dns_upstream_ipv4` | each member | recursion enabled and upstream address family on recursive resolvers |
+| `probe_dig_resolver_tcp` | every probe | each anycast VIP answers your queries over TCP |
+| `probe_dig_hostname_bind` | every probe | `hostname.bind` behind a VIP: traffic spreads across instances (ECMP) |
+| `probe_dig_instance_fqdn`, `probe_dig_instance_dns_service` | every probe | each instance's own name and DNS service |
 
-Operational credentials (probe SSH, Infoblox WAPI, Grid Master SSH, the GitHub
-token) live in **Admin → Secrets**, encrypted with AES-GCM using a master key
-from `DNS_EYES_SECRETS_KEY` or `config/.secret/secrets.key`. Config blocks
-reference them with `*_secret_ref`; environment variables and inline values are
-fallbacks. JWT signing uses `DNS_EYES_SECRET_KEY`.
+Checks are grouped into templates per role (for example `ns` for recursive and
+`ens` for authoritative members), with per-DC overrides.
 
-## CLI
-
-```bash
-# Verification
-dns-eyes preflight --dc dfw14                      # SSH reachability of probes and Infoblox members
-dns-eyes verify --dc dfw14                         # run every check configured for the DC
-dns-eyes verify --dc dfw14 --store                 # ...and save the run to the store
-
-# Probes
-dns-eyes probe --dc dfw14                          # probe checks for one DC
-dns-eyes probe --dc dfw14 -- dig @192.0.2.1 example.com +short
-dns-eyes probe --anycast 192.0.2.53 --region lax,ord,iad
-dns-eyes probe --anycast 192.0.2.53 --region all --queries "example.com +vc"
-
-# Infoblox
-dns-eyes infoblox --dc dfw14 -- show bgp summary
-dns-eyes grid sync                                 # snapshot the Grid over WAPI
-dns-eyes grid prune
-
-# Store and reports
-dns-eyes report list
-dns-eyes report diff
-dns-eyes report import-all docs/src
-dns-eyes report generate --layout ghpages
-
-# DC configuration in the store
-dns-eyes dc import-all --config config/verify.yaml --dc-root ./dc
-dns-eyes dc list
-dns-eyes dc show dfw14 --json
-dns-eyes dc disable dfw14
-
-# Inspect configuration
-dns-eyes matrix show
-dns-eyes profiles probes
-
-# Portal
-dns-eyes serve --port 8080
-```
+![A failed run: one member's BGP session is down](docs/images/run-detail.png)
 
 ## Portal
 
-```bash
-cp dns-eyes.example.yaml dns-eyes.yaml   # set portal.enabled, auth.*, infoblox.*
-export DNS_EYES_SECRET_KEY=$(openssl rand -hex 32)
-dns-eyes serve --port 8080
-```
+| | |
+|---|---|
+| ![Overview](docs/images/overview.png) | ![Health checks](docs/images/health-checks.png) |
+| **Overview**: every DC, its health and the latest runs | **Health checks**: results per DC, grouped by region |
+| ![DC detail](docs/images/dc-detail.png) | ![Infoblox Grid](docs/images/grid.png) |
+| **DC detail**: roles, VIPs, instances and check options | **Infoblox Grid**: members, licenses, hardware, NS groups, zones |
 
-On first start the portal creates the admin account from `auth.admin_user` /
-`auth.admin_default_password` (change it after logging in) and, if the store is
-empty, seeds DCs, probes and check definitions from `verify.yaml` and
-`ssh_profiles.yaml`. API docs are served at `/portal/api-docs`.
+Also included: a probe console for ad-hoc `dig` against any VIP from chosen
+regions, run history with retries, scheduled verification, database backups,
+per-module RBAC with local accounts, and optional SAML SSO through
+[py-duo](https://github.com/liozzazhang/py-duo) (`pip install ".[server,sso]"`).
+API docs are at `/portal/api-docs`.
 
-`DNS_EYES_LOG_LEVEL=debug` and `DNS_EYES_ACCESS_LOG=true` turn on request
-timing and detailed sync diagnostics.
+## Configuration
 
-### Access control
+Everything is optional and editable under **Admin → Config**:
 
-Each request is checked against a module policy table in
-`dns_eyes/api/rbac.py`; an `/api/*` prefix that is not registered there is
-denied. A role maps modules to levels and lists the IdP groups that grant it; a
-user gets the highest level per module across matching roles. Local accounts
-with the legacy `admin` role bypass the table, which keeps a way in when the IdP
-or the group mapping is broken.
+| File (in the data directory) | Holds | Reference |
+|------|-------|-----------|
+| `dns-eyes.yaml` | portal port and TLS, login and SSO, Infoblox WAPI and Grid Master | [`dns-eyes.example.yaml`](dns-eyes.example.yaml) |
+| `verify.yaml` | run defaults and the default check template | [`config/verify.example.yaml`](config/verify.example.yaml) |
+| `ssh_profiles.yaml` | SSH users, bastions and secret names for probes and Infoblox | [`config/ssh_profiles.example.yaml`](config/ssh_profiles.example.yaml) |
 
-### SAML SSO
+The Infoblox section of `dns-eyes.yaml` applies on save; other sections apply
+after a restart. Credentials never go into these files: they reference
+**Admin → Secrets** entries by name (`password_secret_ref`).
 
-Set `auth.sso.enabled`, `idp_metadata_url` and `domain`. Register on the IdP:
-
-| Field | Value |
-|-------|-------|
-| SP entity ID | `<domain>/api/auth/saml/metadata` |
-| ACS URL | `<domain>/api/auth/saml/acs` |
-| Group attribute | listed in `auth.sso.group_attribute` (default `member_of`) |
-
-If py-duo is not installed or the IdP metadata cannot be fetched, the portal
-logs why and keeps local login working.
+Instance lists can also come from per-DC `compute.yaml` files, either a local
+`dc_root` or a GitHub repository mirrored by the portal (**Admin → DC Sites →
+compute.yaml source**).
 
 ## Deploy
 
-### Docker
-
 ```bash
 docker build -t dns-eyes .
-docker run -d -p 8080:8080 \
-  -e DNS_EYES_SECRET_KEY=... \
-  -v $PWD/dns-eyes.yaml:/app/dns-eyes.yaml:ro \
-  -v $PWD/config/verify.yaml:/app/config/verify.yaml:ro \
-  -v $PWD/config/ssh_profiles.yaml:/app/config/ssh_profiles.yaml:ro \
-  -v $PWD/config/.secret:/app/config/.secret:ro \
-  -v dns-eyes-data:/app/data \
-  dns-eyes
+docker run -d -p 8080:8080 -v dns-eyes-data:/app/data dns-eyes
 ```
 
-### Ansible
+Back up the data volume: it holds the database and the key that decrypts its
+secrets. To keep the keys out of the volume, set `DNS_EYES_SECRETS_KEY`
+(32-byte base64) and `DNS_EYES_SECRET_KEY` instead.
 
-`make deploy` reads the version from `dns_eyes/__init__.py`, tags the commit,
-builds and pushes a `linux/amd64` image, runs the playbook in `deploy/ansible`
-against `DEPLOY_HOST` and checks `/health`. If any step fails, the tag is
-removed again.
-
-```bash
-make deploy REGISTRY=ghcr.io/you DEPLOY_HOST=192.0.2.10 DEPLOY_USER=deploy
-make release                      # build and push only
-make help
-```
-
-Runtime files for the host (`.env`, `config/ssh_profiles.yaml`,
-`config/.secret/`) go in `deploy/secrets/`, which is gitignored and copied by
-`make deploy-secrets`. `scripts/bootstrap_deploy_secrets.py` writes the `.env`
-with fresh session keys; operational passwords belong in Admin → Secrets. `deploy/nginx/dns-eyes.conf.example` is a TLS reverse proxy
-example.
+`make deploy` tags the version, builds and pushes a `linux/amd64` image, and
+runs the Ansible playbook in `deploy/ansible` (Podman Quadlet or Docker Compose)
+against `DEPLOY_HOST`, then checks `/health`. `deploy/nginx/` has a TLS reverse
+proxy example.
 
 ## Development
 
 ```bash
+pip install -e ".[dev,server]"
 pytest
-ruff check dns_eyes tests && ruff format --check dns_eyes tests
+ruff check . && ruff format --check .
 ```
 
 ## License

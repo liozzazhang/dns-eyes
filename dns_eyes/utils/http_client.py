@@ -1,6 +1,6 @@
 """Shared HTTP client with connection pooling, retry, and configurable defaults.
 
-Wraps ``requests.Session`` so every module (Grid WAPI, Webex notifications,
+Wraps ``requests.Session`` so every module (Grid WAPI and
 future integrations) gets keep-alive connection reuse, automatic retries
 on transient errors, and consistent TLS / timeout behaviour without
 duplicating boilerplate.

@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 
-def test_agent_base_protocols():
-    from dns_eyes.agents.base import AgentResult, InfobloxAgent, ProbeAgent
-
-    assert AgentResult is not None
-    assert ProbeAgent is not None
-    assert InfobloxAgent is not None
-
-
 def test_ssh_probe_importable():
-    from dns_eyes.agents.ssh_probe import probe_ssh_prefix, run_probe_ssh
+    from dns_eyes.agents.ssh_exec import probe_ssh_prefix, run_probe_ssh
 
     assert callable(run_probe_ssh)
     assert callable(probe_ssh_prefix)
 
 
 def test_ssh_infoblox_importable():
-    from dns_eyes.agents.ssh_infoblox import (
+    from dns_eyes.agents.ssh_exec import (
         infoblox_ssh_opts,
         run_infoblox_ssh,
         sanitize_nios_cli_output,
@@ -31,7 +23,7 @@ def test_ssh_infoblox_importable():
 
 
 def test_sanitize_nios_cli_output():
-    from dns_eyes.agents.ssh_infoblox import sanitize_nios_cli_output
+    from dns_eyes.agents.ssh_exec import sanitize_nios_cli_output
 
     raw = "Welcome banner\nInfoblox > show status\nGrid Status: Running\nInfoblox > exit\n"
     cleaned = sanitize_nios_cli_output(raw)

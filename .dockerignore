@@ -35,14 +35,10 @@ htmlcov/
 .tox/
 .nox/
 
-# Credentials — MUST NOT be baked into the image.
-# The Dockerfile does `COPY config/ config/`, which would otherwise pull the
-# AES master key and probe/Infoblox password files into a registry-pushed
-# layer.  Mount these at runtime instead:
-#   -v /path/to/ssh_profiles.yaml:/app/config/ssh_profiles.yaml:ro
-#   -v /path/to/.secret:/app/config/.secret:ro
+# Credentials — must never reach an image layer.
 config/.secret/
 config/ssh_profiles.yaml
+deploy/secrets/
 
 # Local databases (created at runtime).
 # Docker ignore patterns do not cross '/', so a bare `*.db` leaves
